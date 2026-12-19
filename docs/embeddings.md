@@ -40,7 +40,7 @@ is a core dependency).
 | --- | --- | --- | --- | --- |
 | base | *(none)* | `hash` | — | 0 ML deps (smoke/test only; not semantic) |
 | **lite** (default) | `pip install 'parazettel-mcp[embeddings-lite]'` | `fastembed` | `BAAI/bge-small-en-v1.5` (384d) | ONNX, ~200 MB, no PyTorch, no HF gating |
-| lite-gpu | `pip install 'parazettel-mcp[embeddings-lite-gpu]'` | `fastembed` | (same as lite) | lite + onnxruntime-gpu + CUDA 12 wheels; set `PARAZETTEL_EMBEDDING_DEVICE=cuda` |
+| lite-gpu | `pip install 'parazettel-mcp[embeddings-lite-gpu]'` | `fastembed` | (same as lite) | lite + onnxruntime-gpu + the CUDA/cuDNN wheels that build needs; set `PARAZETTEL_EMBEDDING_DEVICE=cuda` |
 | full | `pip install 'parazettel-mcp[embeddings]'` | `sentence-transformers` | `google/embeddinggemma-300m` (768d) | PyTorch ~2 GB, top quality, HF-gated |
 
 ## Config (env vars)
@@ -89,16 +89,28 @@ heavier model — or a create-time cross-encoder reranker — practical.
 Lite tier (fastembed / ONNX Runtime):
 
 1. `pip install 'parazettel-mcp[embeddings-lite-gpu]'`. This pulls
-   `onnxruntime-gpu` plus the `nvidia-*-cu12` runtime wheels (CUDA 12 + cuDNN 9),
-   so **no system CUDA toolkit is required**. The CUDA 12 build runs on newer
-   CUDA drivers (drivers are backward-compatible).
+   `onnxruntime-gpu[cuda,cudnn]`: the CUDA and cuDNN runtime wheels for the CUDA
+   version that onnxruntime build was compiled against (CUDA 13 + cuDNN 9 as of
+   onnxruntime-gpu 1.32), so **no system CUDA toolkit is required**. The GPU
+   driver must support that CUDA version (`nvidia-smi` shows it).
 2. Set `PARAZETTEL_EMBEDDING_DEVICE=cuda` on the server env (alongside the other
    `PARAZETTEL_EMBEDDING_*` vars).
 3. Restart the daemon. The provider selects the `CUDAExecutionProvider` and calls
    `onnxruntime.preload_dlls()` so ORT finds the CUDA/cuDNN DLLs in the nvidia-*
    wheels. If the GPU runtime is unavailable it falls back to CPU rather than
-   failing. Confirm with `onnxruntime.get_available_providers()` (should list
-   `CUDAExecutionProvider`).
+   failing.
+4. Confirm the model is really on the GPU. `onnxruntime.get_available_providers()`
+   proves nothing: it lists `CUDAExecutionProvider` whenever the GPU build is
+   installed, and onnxruntime falls back to the CPU without an error when its
+   CUDA DLLs don't load. After one semantic search, the daemon's `/health` shows
+   `embeddings.device` (asked for) and `embeddings.active_device` (in use); they
+   should both be `cuda`. `active_device: cpu` beside `device: cuda` is the
+   silent fallback, and the daemon log carries a warning naming it.
+   `nvidia-smi` should list the daemon's python process.
+
+Measured on an RTX 3060 Ti with `mxbai-embed-large-v1`: 7 ms per note on the GPU
+against 209 ms on the CPU (64 notes of about 100 words), and 9 ms against 141 ms
+for a query.
 
 Full tier (sentence-transformers / PyTorch): install a CUDA build of torch and
 set `PARAZETTEL_EMBEDDING_DEVICE=cuda`; the provider passes `device="cuda"` to
@@ -122,7 +134,8 @@ The GPU's larger memory also lifts the CPU 4 GB-attention limit, so
    small. Changing the model or dim later requires another rebuild (re-embeds the
    whole vault), so choose before the first rebuild.
 5. Verify via the daemon's `/health` endpoint: its `embeddings` block
-   (`enabled`, `model_id`, `vectors_stored`, `generation`) should show
+   (`enabled`, `model_id`, `device`, `active_device`, `vectors_stored`,
+   `generation`) should show
    `enabled: true` with `vectors_stored` close to `index.notes`. Far fewer
    vectors than notes means the provider failed silently (e.g. a missing model
    file).

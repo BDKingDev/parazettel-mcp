@@ -200,12 +200,14 @@ def test_fastembed_cuda_selects_provider_and_preloads(monkeypatch):
     assert preloaded["called"] is True
 
 
-def test_fastembed_cpu_default_omits_providers(monkeypatch):
-    """Default device='cpu' passes no providers (fastembed's CPU default)."""
+def test_fastembed_cpu_device_asks_for_the_cpu_provider_only(monkeypatch):
+    """device='cpu' names the CPU provider. With no providers fastembed tries
+    CUDA first on an onnxruntime-gpu build, so a 'cpu' setting would run on
+    the GPU whenever the CUDA DLLs happen to be loadable."""
     captured: dict = {}
     _fake_fastembed(monkeypatch, captured)
     FastEmbedProvider("m", 4).embed_documents(["hello"])
-    assert "providers" not in captured
+    assert captured["providers"] == ["CPUExecutionProvider"]
 
 
 def test_fastembed_cuda_init_failure_falls_back_to_cpu(monkeypatch):
@@ -220,8 +222,8 @@ def test_fastembed_cuda_init_failure_falls_back_to_cpu(monkeypatch):
         def __init__(self, **kwargs):
             inits.append(kwargs)
             # Simulate a CPU-only onnxruntime build: the CUDA providers list
-            # raises, but the no-providers (CPU) retry succeeds.
-            if "providers" in kwargs:
+            # raises, but the CPU-only retry succeeds.
+            if "CUDAExecutionProvider" in kwargs["providers"]:
                 raise RuntimeError("CUDAExecutionProvider is not available")
 
         def passage_embed(self, texts, **kwargs):
@@ -237,9 +239,9 @@ def test_fastembed_cuda_init_failure_falls_back_to_cpu(monkeypatch):
     vectors = FastEmbedProvider("m", 4, device="cuda").embed_documents(["hello"])
 
     assert vectors  # embeddings still produced (did not error out)
-    # First attempt requested CUDA; the retry dropped providers (CPU).
-    assert "providers" in inits[0]
-    assert "providers" not in inits[1]
+    # First attempt requested CUDA; the retry asked for the CPU alone.
+    assert "CUDAExecutionProvider" in inits[0]["providers"]
+    assert inits[1]["providers"] == ["CPUExecutionProvider"]
 
 
 def test_sentence_transformer_cuda_forwards_device(monkeypatch):
@@ -263,3 +265,83 @@ def test_sentence_transformer_cuda_forwards_device(monkeypatch):
 
     SentenceTransformerProvider("m", 4, device="cuda").embed_documents(["hello"])
     assert captured["kwargs"].get("device") == "cuda"
+
+
+def _fake_fastembed_on(monkeypatch, session_providers):
+    """A fake fastembed whose ONNX session reports *session_providers*.
+
+    Mirrors fastembed's shape: TextEmbedding.model is the ONNX wrapper and its
+    .model is the onnxruntime InferenceSession.
+    """
+    import sys
+    import types
+
+    class FakeSession:
+        def get_providers(self):
+            return list(session_providers)
+
+    class FakeTextEmbedding:
+        def __init__(self, **kwargs):
+            self.model = types.SimpleNamespace(model=FakeSession())
+
+        def passage_embed(self, texts, **kwargs):
+            return [[1.0, 0.0, 0.0, 0.0] for _ in texts]
+
+    module = types.ModuleType("fastembed")
+    module.TextEmbedding = FakeTextEmbedding
+    monkeypatch.setitem(sys.modules, "fastembed", module)
+    ort = types.ModuleType("onnxruntime")
+    ort.preload_dlls = lambda: None
+    monkeypatch.setitem(sys.modules, "onnxruntime", ort)
+
+
+def test_fastembed_reports_a_silent_cpu_fallback(monkeypatch, caplog):
+    """onnxruntime does not raise when the CUDA provider can't load its DLLs:
+    the session just comes back on CPU. The provider must notice and say so,
+    not go on reporting cuda."""
+    _fake_fastembed_on(monkeypatch, ["CPUExecutionProvider"])
+    provider = FastEmbedProvider("m", 4, device="cuda")
+    assert provider.device == "cuda"
+    assert provider.active_device is None  # nothing loaded yet
+
+    with caplog.at_level("WARNING"):
+        provider.embed_documents(["hello"])
+        provider.embed_documents(["again"])
+
+    assert provider.active_device == "cpu"
+    warned = [r for r in caplog.records if "running on the CPU" in r.getMessage()]
+    assert len(warned) == 1
+
+
+def test_fastembed_reports_cuda_when_the_session_is_on_it(monkeypatch, caplog):
+    _fake_fastembed_on(monkeypatch, ["CUDAExecutionProvider", "CPUExecutionProvider"])
+    provider = FastEmbedProvider("m", 4, device="cuda")
+
+    with caplog.at_level("WARNING"):
+        provider.embed_documents(["hello"])
+
+    assert provider.active_device == "cuda"
+    assert caplog.records == []
+
+
+def test_fastembed_cpu_device_is_cpu_without_a_warning(monkeypatch, caplog):
+    _fake_fastembed_on(monkeypatch, ["CPUExecutionProvider"])
+    provider = FastEmbedProvider("m", 4)
+
+    with caplog.at_level("WARNING"):
+        provider.embed_documents(["hello"])
+
+    assert (provider.device, provider.active_device) == ("cpu", "cpu")
+    assert caplog.records == []
+
+
+def test_fastembed_active_device_is_unknown_when_the_session_is_not_reachable(
+    monkeypatch,
+):
+    """A fastembed whose internals changed must not break embedding; the
+    device is simply not claimed."""
+    _fake_fastembed(monkeypatch, {})
+    provider = FastEmbedProvider("m", 4)
+
+    assert provider.embed_documents(["hello"])
+    assert provider.active_device is None

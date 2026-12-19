@@ -455,6 +455,11 @@ class NoteRepository(Repository[Note]):
             "embeddings": {
                 "enabled": provider is not None,
                 "model_id": provider.model_id if provider is not None else None,
+                # The device asked for and the one the model is really on.
+                # active_device is None until the model first loads; "cpu"
+                # beside a "cuda" device is a GPU install that fell back.
+                "device": getattr(provider, "device", None),
+                "active_device": getattr(provider, "active_device", None),
                 "vectors_stored": vectors,
                 "generation": generation,
             },
