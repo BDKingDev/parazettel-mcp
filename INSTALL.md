@@ -169,6 +169,15 @@ pip install "kuzu>=0.11.3,<0.12"
 
 ## Troubleshooting
 
+### The client reports `Connection closed` as soon as it connects
+
+The stdio server exited. Its log now carries the full traceback under
+`Error running server`. The known cause is a venv still on MCP SDK 1.x: that SDK
+exits on any request it does not recognise, such as a client's capability probe
+(`server/discover`), where SDK 2 answers `Method not found`. Check what is
+installed with `python -m parazettel_mcp.main --daemon-status` (`MCP SDK:` line)
+and re-sync the venv with `pwsh scripts/update_deployed.ps1` (see the README).
+
 ### `Parazettel daemon is unavailable`
 
 The MCP facade is configured for daemon mode but could not reach or auto-start the daemon. Check host/port settings and whether another local process is already occupying the daemon port. `python -m parazettel_mcp.main --daemon-status` is the fastest way to verify the current daemon state.
