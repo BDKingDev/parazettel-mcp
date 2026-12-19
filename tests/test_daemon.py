@@ -75,6 +75,23 @@ def test_daemon_health_reports_sdk_and_commit(daemon_server):
     assert health["python"] == RUNTIME_INFO["python"]
 
 
+def test_vault_status_crosses_rpc_with_the_daemon_s_own_facts(daemon_server):
+    """pzk_status and the briefing read health from the process that owns the
+    index; the dict must survive the RPC boundary whole."""
+    from parazettel_mcp.runtime_info import RUNTIME_INFO
+
+    proxy = RemoteServiceProxy(
+        DaemonRpcClient(daemon_server.base_url, timeout_seconds=10), "zettel_service"
+    )
+    status = proxy.vault_status()
+
+    assert status["version"] == config.server_version
+    assert status["commit"] == RUNTIME_INFO["commit"]
+    assert status["index"]["notes"] == 0
+    assert status["embeddings"]["enabled"] is False
+    assert status["embeddings"]["active_device"] is None
+
+
 def test_rerank_rpc_round_trip(daemon_server):
     """The dedup reranker is reachable over RPC and returns the scores.
 

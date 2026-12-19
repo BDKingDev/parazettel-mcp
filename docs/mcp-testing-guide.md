@@ -1161,6 +1161,33 @@ Run pzk_rebuild_index to reconcile.
 
 The categories are: **Files missing from index** (a `{id}.md` exists on disk but no Note node is indexed), **Indexed notes with no file** (a Note node is indexed but its file is gone), **Content drift (file != index)** (both exist but the file body differs from the index), and **Unreadable files**. Run `pzk_rebuild_index` to reconcile.
 
+### `pzk_status`
+
+Reports whether the vault is healthy and what is running. The answer comes from the process that owns the index (the daemon in daemon mode), so it describes what a search will really use.
+
+**Call:** *(no parameters)*
+
+**Expected output**, healthy:
+
+```
+No problems found.
+
+Version: 0.6.2 (commit 4b80eca)
+MCP SDK: 2.3.0, Python: 3.13.12
+Notes indexed: 10420
+Embeddings: enabled, model fastembed:mixedbread-ai/mxbai-embed-large-v1:1024
+Vectors stored: 10420
+Embedding device: asked for cuda, in use: cuda
+```
+
+`in use` reads `not loaded yet` until the first semantic call loads the model.
+
+When something is wrong the text starts with `Problems (N):` and one line per problem. The problems are: embeddings disabled on the server; notes without a vector beyond a small margin (more than 10 and more than 2% of notes); embeddings asked to run on the GPU and running on the CPU; the daemon on a different commit than this MCP server; an index that could not be read. A daemon started before this tool existed answers `Vault health could not be checked (...)`.
+
+`pzk_briefing` shows the same problems in a `Vault health` section under its title, and shows nothing about health when there are none.
+
+When `pzk_find_similar_to_text`, `pzk_suggest_tags` or `pzk_suggest_areas` come back empty while semantic search is off or most notes have no vector, they say so instead of reporting "nothing similar".
+
 ---
 
 ## Section 6 — AI-memory ergonomics
@@ -1175,7 +1202,7 @@ These tools make the vault easier to drive as persistent AI memory: one-call ori
 {}
 ```
 
-One call returns active projects, today's + overdue tasks, due reminders, and recently touched notes — the session-start orientation that replaces separate `pzk_list_projects` / `pzk_get_todays_tasks` / `pzk_get_reminders` / `pzk_list_notes_by_date` calls.
+One call returns active projects, today's + overdue tasks, due reminders, and recently touched notes, with a `Vault health` section first when `pzk_status` would report a problem — the session-start orientation that replaces separate `pzk_list_projects` / `pzk_get_todays_tasks` / `pzk_get_reminders` / `pzk_list_notes_by_date` calls.
 
 ### `pzk_find_similar_to_text`
 
@@ -1274,6 +1301,7 @@ Creates many notes, links, and tasks in one call — links reference notes by po
 | `pzk_list_notes_by_date` | — | start\_date, end\_date, use\_updated, limit |
 | `pzk_rebuild_index` | — | — |
 | `pzk_check_consistency` | — | — |
+| `pzk_status` | — | — |
 | `pzk_get_notes` | identifiers | detail |
 | `pzk_get_notes_by_tag` | tag | limit, detail |
 | `pzk_note_signals` | ids | — |

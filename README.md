@@ -132,12 +132,13 @@ All tools are prefixed `pzk_`.
 | `pzk_list_notes_by_date` | List notes by creation or update date |
 | `pzk_rebuild_index` | Rebuild the SQLite index from Markdown files |
 | `pzk_check_consistency` | Read-only audit of file-vs-index drift + dangling wiki references |
+| `pzk_status` | Vault health: any problem first (semantic search off, notes without vectors, GPU install on the CPU, daemon on other code), then version, commit, notes, vectors, embedding device |
 
 ### AI-memory ergonomics
 
 | Tool | Description |
 | --- | --- |
-| `pzk_briefing` | One-call session orientation: active projects, due tasks, reminders, recent notes |
+| `pzk_briefing` | One-call session orientation: active projects, due tasks, reminders, recent notes; leads with a health section only when something is wrong |
 | `pzk_ingest_batch` | Create many notes + links + tasks in one call, with `#N` cross-references; likely duplicates are created-and-flagged for review by default (`on_duplicate="skip"` for unattended auto-fold) |
 | `pzk_get_neighborhood` | Hop-grouped map of the knowledge-link neighborhood around a note (includes inline refs and stored link descriptions; area/project routing, including inline refs between a container and its own members in either direction, listed, not expanded, unless `include_routing`) |
 | `pzk_find_tensions` | Unlinked same-topic notes framed for a fold / link / contradicts judgment |

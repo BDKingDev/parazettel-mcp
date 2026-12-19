@@ -1,5 +1,12 @@
 # Version History
 
+## Unreleased
+
+- **New `pzk_status`.** One call reports whether the vault is healthy and what is running: any problem first, then version, commit, MCP SDK, notes indexed, vectors stored and the embedding device asked for and in use. The answer comes from the process that owns the index.
+- **`pzk_briefing` shows vault health only when something is wrong**: embeddings disabled on the server, notes without vectors (more than 10 and more than 2% of notes), a GPU install running on the CPU, the daemon on a different commit than the MCP server, or an unreadable index. When semantic search is unusable its closing advice points at `pzk_search_notes`.
+- **An empty semantic result no longer reads as "nothing similar" when semantic search is not working.** `pzk_find_similar_to_text`, `pzk_suggest_tags` and `pzk_suggest_areas` say that embeddings are disabled, or that most notes have no vector, and name the fallback tool. They ask the backend: `pzk_suggest_tags` and `pzk_suggest_areas` used to read the MCP server process's own setting, which can differ from the daemon's.
+- A daemon started before this version cannot answer the status call: `pzk_status` says so, and the semantic tools behave as before, until it is restarted.
+
 ## v0.6.2 (Current Release)
 
 **Release Date:** 2026-12-19

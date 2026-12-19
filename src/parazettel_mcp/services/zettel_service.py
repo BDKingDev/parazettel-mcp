@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 from parazettel_mcp.config import config
+from parazettel_mcp.runtime_info import RUNTIME_INFO
 from parazettel_mcp.services.reranker import (
     RerankerNotConfiguredError,
     build_reranker,
@@ -1123,6 +1124,21 @@ class ZettelService:
         """
         with self._write_locked():
             return self.repository.rebuild_index()
+
+    def vault_status(self) -> Dict[str, Any]:
+        """What this backend is running and how healthy its index is.
+
+        The facts behind ``pzk_status`` and the briefing's health line: package
+        version, the commit this process started on, and the repository's index
+        and embedding status. Always answers; an index that can't be read is
+        reported under ``index_error``.
+        """
+        status: Dict[str, Any] = {"version": config.server_version, **RUNTIME_INFO}
+        try:
+            status.update(self.repository.index_status())
+        except Exception as exc:  # status must answer regardless
+            status["index_error"] = repr(exc)
+        return status
 
     def rebuild_status(self) -> Dict[str, Any]:
         """Status of the most recent rebuild.
