@@ -1,6 +1,10 @@
 # Version History
 
-## Unreleased
+## v0.6.2 (Current Release)
+
+**Release Date:** 2026-12-19
+
+GPU embeddings fixed, the embedding device visible in `/health`, stale-index deletes, and a dedup confirm that survives a daemon without a reranker.
 
 - **GPU embeddings run on the GPU again.** The `embeddings-lite-gpu` extra listed the CUDA 12 runtime wheels by hand while `onnxruntime-gpu` (1.27 in the lock) had moved to CUDA 13. onnxruntime could not load its CUDA provider and ran on the CPU without an error, so `PARAZETTEL_EMBEDDING_DEVICE=cuda` installs were embedding on the CPU. The extra is now `onnxruntime-gpu[cuda,cudnn]`, which pulls the wheels that onnxruntime build needs (onnxruntime-gpu 1.32 with CUDA 13 in the lock). Measured with `mxbai-embed-large-v1` on an RTX 3060 Ti: 7 ms per note against 209 ms, 9 ms per query against 141 ms. Stored vectors stay valid (GPU and CPU vectors agree to 4e-5). Re-sync with `scripts/update_deployed.ps1`; the GPU driver must support CUDA 13.
 - **`/health` shows the embedding device in use.** `embeddings.device` is the device asked for and `embeddings.active_device` the one the model is really on (null until the model first loads). The provider logs a warning when it was asked for `cuda` and landed on the CPU.
@@ -15,7 +19,7 @@
 - **`pzk_note_signals` tells a file that can't be read from one that doesn't parse**, in its header and its `Last verified` line.
 - **The `migration` extra is removed.** It only installed SQLAlchemy for the SQLAlchemy → Kuzu migration script, which was deleted in 69d364a (its models went in e77c847), so nothing has imported SQLAlchemy since. `pip install parazettel-mcp[migration]` now warns about the unknown extra and installs the package without it; `uv sync --extra migration` is an error. The stale `setup.py` no longer lists SQLAlchemy either.
 
-## v0.6.1 (Current Release)
+## v0.6.1
 
 **Release Date:** 2026-12-19
 
