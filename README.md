@@ -313,6 +313,46 @@ python -m parazettel_mcp.main --daemon-status
 On Windows PowerShell, set each with `$env:NAME = "value"` instead of `export`
 (or just run `scripts/restart_daemon.ps1`, which sets these for you).
 
+#### Updating a deployed checkout (after a pull that changes `uv.lock`)
+
+The daemon and every MCP facade run from this checkout's `.venv`, so a pull
+that changes dependencies needs a re-sync, not just a restart. On Windows use:
+
+```powershell
+pwsh scripts/update_deployed.ps1 -DryRun   # what would change and what would be stopped
+pwsh scripts/update_deployed.ps1
+```
+
+It exists because the manual route fails in two ways:
+
+- **`uv sync` is exact.** `uv sync --extra dev` uninstalls every extra it is not
+  told about, including the embedding backend, and the next daemon start comes
+  up without semantic search. The script detects the extras the venv already
+  has (`scripts/installed_extras.py`) and passes all of them back.
+- **Running processes lock the venv's DLLs.** The daemon and every live facade
+  hold numpy and onnxruntime, so a sync fails part-way with `Access is denied`
+  and leaves the venv half-installed. The script stops the daemon and this
+  checkout's facades first, syncs with `--locked`, checks that the venv imports
+  (and has the CUDA provider when the GPU extra is installed), then runs
+  `restart_daemon.ps1` and checks `/health`.
+
+Stopping the facades disconnects open MCP client sessions from Parazettel;
+reconnect the server in each client afterwards. If nothing in the lock changed,
+nothing is stopped and the script only restarts the daemon. It does not touch
+git.
+
+On POSIX an open file can be replaced, so the equivalent is:
+
+```bash
+uv sync --locked $(.venv/bin/python scripts/installed_extras.py | sed 's/^/--extra /')
+bash scripts/restart_daemon.sh
+```
+
+`--daemon-status` (and the daemon's `/health`) report the package version, the
+MCP SDK version, the Python version and the commit the daemon started on. If
+the checkout has moved since, the status line says so: the daemon is still
+running the old code until it is restarted.
+
 ### Connecting to Claude Code (CLI)
 
 Add the same entry to `~/.claude.json` under `mcpServers`.
@@ -387,7 +427,17 @@ To compare search quality across backends, `scripts/search_eval.py` provides a `
 ## Running Tests
 
 ```bash
-uv sync --extra dev
+uv sync --locked --extra dev
+bash scripts/check.sh
+```
+
+`scripts/check.sh` is the merge gate: it runs `pytest tests -n 4 -q` with this
+checkout's venv. GitHub Actions (`.github/workflows/tests.yml`) runs the same
+script on Windows and Linux for every pull request and every push to `main`.
+On a deployed checkout, sync with `scripts/update_deployed.ps1` instead, so the
+embedding extra is kept. To run pytest directly:
+
+```bash
 .venv/bin/python -m pytest tests/ -n 4
 ```
 
