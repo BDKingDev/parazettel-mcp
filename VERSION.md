@@ -1,6 +1,17 @@
 # Version History
 
-## v0.6.0 (Current Release)
+## v0.6.1 (Current Release)
+
+**Release Date:** 2026-12-19
+
+Operational additions; no change to notes, tools or the index.
+
+- **A server failure logs its cause.** The stdio server fails with an exception group whose message names no cause ("unhandled errors in a TaskGroup"); that message used to be the whole log line. The full traceback is now logged under `Error running server`.
+- **`/health` and `--daemon-status` report what is running** — `mcp_sdk`, `python` and `commit` (the commit the daemon started on), next to the package version. `--daemon-status` says when the checkout has moved past the running daemon, i.e. when a restart is needed.
+- **`scripts/update_deployed.ps1`** — re-syncs a deployed Windows checkout after a pull: keeps every extra the venv already has (a bare `uv sync --extra dev` uninstalls the embedding backend), stops the daemon and this checkout's facades first (they lock the venv's DLLs, and a sync fails half-way otherwise), verifies the venv, restarts the daemon and checks `/health`. `-DryRun` previews. `scripts/installed_extras.py` is the extras detection, usable on POSIX too.
+- **CI** — `.github/workflows/tests.yml` runs `scripts/check.sh` (the test suite) on Windows and Linux for every pull request and push to `main`. Dependabot now also tracks the workflow's actions.
+
+## v0.6.0
 
 **Release Date:** 2026-12-19
 
