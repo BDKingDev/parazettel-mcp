@@ -1,8 +1,15 @@
 # Version History
 
-## Unreleased
+## v0.6.0 (Current Release)
 
-Merged to `main` after v0.5.1.1; not yet version-bumped.
+**Release Date:** 2026-12-19
+
+Everything merged to `main` after v0.5.1.1.
+
+### Runtime: MCP Python SDK 2, Python 3.11
+
+- **Requires `mcp[cli]>=2.3.0,<3` and Python 3.11+.** An existing checkout must re-run `uv sync` with its extras and restart the daemon; a venv left on SDK 1.x keeps the old behaviour below.
+- **An unknown request no longer kills the stdio server.** SDK 1.x validated every inbound message against a closed request union, so a method it did not know (a client capability probe such as `server/discover`, before or after `initialize`) ended the process without a reply and the client saw "Connection closed". SDK 2 answers `-32601 Method not found` and carries on. `tests/test_stdio_unknown_method.py` pins this at the process boundary.
 
 ### Highlights
 
@@ -44,7 +51,7 @@ Kuzu was archived upstream in October 2025 (final release 0.11.3), so the index 
 - **Fixed:** a note's vector no longer changes after a rebuild — create and rebuild now embed the same file body.
 - **Tests** — `pytest -n 4` is enough (~10s); `--dist loadgroup` is no longer needed because rebuild tests aren't serialized.
 
-## v0.5.1.1 (Current Release)
+## v0.5.1.1
 
 **Release Date:** 2026-05-11
 
