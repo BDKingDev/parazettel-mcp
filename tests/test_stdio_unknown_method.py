@@ -11,8 +11,10 @@ process boundary, so an accidental SDK downgrade fails here and not live.
 
 import json
 import os
+import queue
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -61,21 +63,45 @@ def test_unknown_method_before_initialize_gets_method_not_found(
     )
     proc.stdin.write(_rpc(2, "tools/list"))
     proc.stdin.flush()
-    time.sleep(2)  # let the server answer before stdin closes
-    try:
-        out, err = proc.communicate(timeout=60)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        out, err = proc.communicate()
 
-    replies = {}
-    for line in out.splitlines():
+    # Read until the last request is answered, and only then close stdin:
+    # closing it ends the session, and a server still starting up (a loaded
+    # test run) would never answer. A fixed sleep here flaked for that reason.
+    assert proc.stdout is not None
+    lines: "queue.Queue[str | None]" = queue.Queue()
+
+    def pump() -> None:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            lines.put(line)
+        lines.put(None)  # stdout closed: the process is gone
+
+    threading.Thread(target=pump, daemon=True).start()
+
+    replies: dict[int, Any] = {}
+    deadline = time.monotonic() + 60
+    while 2 not in replies:
+        try:
+            line = lines.get(timeout=max(0.1, deadline - time.monotonic()))
+        except queue.Empty:
+            break
+        if line is None or time.monotonic() > deadline:
+            break
         try:
             msg = json.loads(line)
         except ValueError:
             continue
         if "id" in msg:
             replies[msg["id"]] = msg
+
+    proc.stdin.close()
+    try:
+        proc.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+    assert proc.stderr is not None
+    err = proc.stderr.read()
 
     assert 0 in replies, f"no reply to the unknown method; stderr:\n{err}"
     assert replies[0]["error"]["code"] == -32601, replies[0]
