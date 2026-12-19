@@ -9,7 +9,10 @@ import pytest
 
 from parazettel_mcp.config import config
 from parazettel_mcp.daemon.client import DaemonUnavailableError
-from parazettel_mcp.storage.index_db import GraphDatabaseReadOnlyError
+from parazettel_mcp.storage.index_db import (
+    GraphDatabaseReadOnlyError,
+    NoteNotFoundError,
+)
 from parazettel_mcp.models.schema import LinkType, NoteSource, NoteStatus, NoteType
 from parazettel_mcp.server.mcp_server import ZettelkastenMcpServer
 
@@ -2006,6 +2009,50 @@ class TestMcpServer:
 
         assert result.startswith("Note deleted successfully: note123")
         self.mock_zettel_service.delete_note.assert_called_once_with("note123")
+
+    def test_delete_note_tool_says_when_the_file_was_already_gone(self):
+        """False from the service means only a stale index entry was removed."""
+        self.mock_zettel_service.delete_note.return_value = False
+
+        result = self.registered_tools["pzk_delete_note"](note_id="note123")
+
+        assert result.startswith("Note file was already gone: note123")
+        assert "deleted successfully" not in result
+
+    def test_delete_note_tool_reads_an_older_daemons_none_as_deleted(self):
+        """A daemon on older code returns None for a deletion, never False."""
+        self.mock_zettel_service.delete_note.return_value = None
+
+        result = self.registered_tools["pzk_delete_note"](note_id="note123")
+
+        assert result.startswith("Note deleted successfully: note123")
+
+    def test_delete_note_tool_reports_an_absent_note_as_not_found(self):
+        """NoteNotFoundError is 'not found' with the never-guess-IDs guidance,
+        not a generic error and not a deletion."""
+        note_id = "20260101T000000000000000"
+        self.mock_zettel_service.delete_note.side_effect = NoteNotFoundError(
+            f"Note with ID {note_id} does not exist"
+        )
+
+        result = self.registered_tools["pzk_delete_note"](note_id=note_id)
+
+        assert result.startswith(f"Note not found: {note_id}")
+        assert "never constructed or" in result
+
+    def test_note_signals_header_for_an_older_daemon_without_a_reason(self):
+        """An unreadable entry with no reason keeps the wording that daemon had."""
+        self.mock_zettel_service.get_note_signals.return_value = {
+            "note123": {
+                "status": "unreadable",
+                "title": None,
+                "verification": {"status": "unavailable", "error": "x"},
+            }
+        }
+
+        result = self.registered_tools["pzk_note_signals"](ids=["note123"])
+
+        assert "Note note123 (its file doesn't parse)" in result
 
     def test_remove_link_tool_passes_bidirectional_flag(self):
         """pzk_remove_link forwards the source, target, and bidirectional flag."""

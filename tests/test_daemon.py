@@ -372,7 +372,8 @@ def test_daemon_note_signals_match_direct_and_count_nothing(daemon_server):
 
 def test_daemon_delete_of_a_file_removed_outside_reports_it(daemon_server):
     """Over RPC, deleting a note whose file is already gone removes its index
-    entry and returns False; a note with no entry left is NoteNotFoundError."""
+    entry, scrubs the notes that cite it and returns False; a note with no
+    entry left is NoteNotFoundError."""
     client = DaemonRpcClient(daemon_server.base_url)
     area = _create_area(client)
     note = client.call(
@@ -380,13 +381,43 @@ def test_daemon_delete_of_a_file_removed_outside_reports_it(daemon_server):
         "create_note",
         kwargs={"title": "Gone", "content": "x", "area_id": area.id},
     )
+    citer = client.call(
+        "zettel_service",
+        "create_note",
+        kwargs={
+            "title": "Citer",
+            "content": f"See [[{note.id}]] here.",
+            "area_id": area.id,
+        },
+    )
     repo = daemon_server.zettel_service.repository
     (repo.notes_dir / f"{note.id}.md").unlink()
 
     assert client.call("zettel_service", "delete_note", args=[note.id]) is False
     assert note.id not in {n.id for n in repo.get_all()}
+    citer_text = (repo.notes_dir / f"{citer.id}.md").read_text(encoding="utf-8")
+    assert note.id not in citer_text
+    assert "See Gone here." in citer_text
     with pytest.raises(NoteNotFoundError):
         client.call("zettel_service", "delete_note", args=[note.id])
+
+
+def test_daemon_note_signals_carry_the_unreadable_reason(daemon_server):
+    """The reason a file is unreadable crosses the RPC boundary intact."""
+    client = DaemonRpcClient(daemon_server.base_url)
+    area = _create_area(client)
+    note = client.call(
+        "zettel_service",
+        "create_note",
+        kwargs={"title": "N", "content": "x", "area_id": area.id},
+    )
+    note_file = daemon_server.zettel_service.repository.notes_dir / f"{note.id}.md"
+    note_file.unlink()
+    note_file.mkdir()
+
+    entry = client.call("zettel_service", "get_note_signals", args=[[note.id]])[note.id]
+
+    assert (entry["status"], entry["reason"]) == ("unreadable", "read_failed")
 
 
 def test_daemon_task_queries_reflect_live_task_writes(daemon_server):

@@ -1939,13 +1939,21 @@ class NoteRepository(Repository[Note]):
             )
         return note
 
+    def _locate(self, id: str) -> Tuple[bool, Optional[str], bool]:
+        """Where *id* still exists: (file exists, indexed title, has index entry).
+
+        The two can disagree: a file removed outside this process keeps its
+        index entry until the next startup rebuild.
+        """
+        file_exists = (self.notes_dir / f"{id}.md").exists()
+        with self._connection() as conn:
+            row = conn.execute("SELECT title FROM notes WHERE id = ?", (id,)).fetchone()
+        return file_exists, (row[0] if row else None), row is not None
+
     def has_note(self, id: str) -> bool:
         """Whether *id* has a file or an index entry, readable or not."""
-        if (self.notes_dir / f"{id}.md").exists():
-            return True
-        with self._connection() as conn:
-            row = conn.execute("SELECT 1 FROM notes WHERE id = ?", (id,)).fetchone()
-        return row is not None
+        file_exists, _title, indexed = self._locate(id)
+        return file_exists or indexed
 
     def get_by_title(self, title: str) -> Optional[Note]:
         """Get a note by exact title (indexed lookup)."""
@@ -2067,10 +2075,8 @@ class NoteRepository(Repository[Note]):
         self._assert_writable()
         self._invalidate_fts_term_df_cache()
         file_path = self.notes_dir / f"{id}.md"
-        file_exists = file_path.exists()
-        with self._connection() as conn:
-            row = conn.execute("SELECT title FROM notes WHERE id = ?", (id,)).fetchone()
-        if not file_exists and row is None:
+        file_exists, indexed_title, indexed = self._locate(id)
+        if not file_exists and not indexed:
             raise NoteNotFoundError(f"Note with ID {id} does not exist")
 
         # Read the note before removal so inline refs can be replaced with its
@@ -2083,7 +2089,7 @@ class NoteRepository(Repository[Note]):
         if deleted_note:
             deleted_title = deleted_note.title
         else:
-            deleted_title = (row[0] if row else None) or id
+            deleted_title = indexed_title or id
 
         # Incoming sources come from the graph, which includes inline edges, so
         # prose-only referencers are scrubbed too.

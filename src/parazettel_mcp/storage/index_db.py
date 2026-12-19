@@ -73,7 +73,11 @@ class GraphDatabaseReadOnlyError(RuntimeError):
 
 
 class NoteNotFoundError(ValueError):
-    """A note to delete has neither a file nor an index entry."""
+    """A note id has neither a file nor an index entry.
+
+    Raised by a delete, and typed (not a bare ValueError) so it survives the
+    daemon boundary and a caller can tell "nothing to delete" from a refusal.
+    """
 
 
 class IndexCapabilityError(RuntimeError):

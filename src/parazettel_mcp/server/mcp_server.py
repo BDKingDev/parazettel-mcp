@@ -31,7 +31,10 @@ from parazettel_mcp.models.schema import (
 )
 from parazettel_mcp.services.reranker import RerankerError, reranker_enabled
 from parazettel_mcp.services.search_service import SearchService
-from parazettel_mcp.services.zettel_service import ZettelService
+from parazettel_mcp.services.zettel_service import (
+    UNREADABLE_NOTE_REASONS,
+    ZettelService,
+)
 from parazettel_mcp.storage.note_repository import links_section_lines
 
 logger = logging.getLogger(__name__)
@@ -896,10 +899,11 @@ class ZettelkastenMcpServer:
         if not entry or entry.get("status") == "not_found":
             return f"Note not found: {note_id}"
         if entry["status"] == "unreadable":
-            if entry.get("reason") == "unreadable":
-                lines = [f"Note {note_id} (its file couldn't be read)"]
-            else:
-                lines = [f"Note {note_id} (its file doesn't parse)"]
+            # A daemon on older code sends no reason; it only knew this one.
+            why = UNREADABLE_NOTE_REASONS.get(
+                entry.get("reason"), UNREADABLE_NOTE_REASONS["parse_failed"]
+            )
+            lines = [f"Note {note_id} ({why})"]
         else:
             lines = [f"{entry['title']} (ID: {note_id})"]
 

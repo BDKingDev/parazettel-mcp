@@ -5,6 +5,7 @@ import os
 import pytest
 
 from parazettel_mcp.models.schema import LinkType, NoteStatus, NoteType
+from parazettel_mcp.storage.index_db import NoteNotFoundError
 
 
 def test_create_note(zettel_service):
@@ -408,10 +409,21 @@ def test_delete_refusal_says_when_the_area_no_longer_exists(zettel_service):
     )
     repo = zettel_service.repository
     area_file = repo.notes_dir / f"{area.id}.md"
+    member_id = next(n.id for n in repo.search(area_id=area.id) if n.id != area.id)
+    member_file = repo.notes_dir / f"{member_id}.md"
+    member_text = member_file.read_text(encoding="utf-8")
+
+    def assert_member_untouched():
+        """A refusal changes neither the member's file nor its index entry."""
+        assert member_file.read_text(encoding="utf-8") == member_text
+        assert repo.get(member_id).area_id == area.id
+        assert member_id in {n.id for n in repo.search(area_id=area.id)}
 
     area_file.unlink()  # file gone, index entry still present
     with pytest.raises(ValueError, match=rf"^Area {area.id} still has 1 note"):
         zettel_service.delete_note(area.id)
+    assert repo.has_note(area.id)  # the refusal left the stale entry in place
+    assert_member_untouched()
 
     repo.rebuild_index()  # now no index entry either
     assert not repo.has_note(area.id)
@@ -420,6 +432,43 @@ def test_delete_refusal_says_when_the_area_no_longer_exists(zettel_service):
         match=rf"^1 note\(s\) are still filed under area {area.id}, which no longer exists",
     ):
         zettel_service.delete_note(area.id)
+    assert_member_untouched()
+
+
+def test_delete_of_an_id_that_never_existed_is_not_found(zettel_service):
+    """No file and no index entry: typed not-found, and nothing is written."""
+    area = zettel_service.create_area_note(title="Area", content="a")
+    note = zettel_service.create_note(title="Kept", content="k", area_id=area.id)
+    repo = zettel_service.repository
+    files_before = {p.name: p.read_bytes() for p in repo.notes_dir.glob("*.md")}
+
+    with pytest.raises(NoteNotFoundError):
+        zettel_service.delete_note("20260101T000000000000000")
+
+    assert {
+        p.name: p.read_bytes() for p in repo.notes_dir.glob("*.md")
+    } == files_before
+    assert {n.id for n in repo.get_all()} == {area.id, note.id}
+
+
+def test_note_signals_give_the_reason_a_file_is_unreadable(zettel_service):
+    """The payload's reason, not only the tool's wording, tells a file the OS
+    can't read from one that reads but doesn't parse."""
+    area = zettel_service.create_area_note(title="Area", content="a")
+    note = zettel_service.create_note(title="N", content="n", area_id=area.id)
+    note_file = zettel_service.repository.notes_dir / f"{note.id}.md"
+
+    note_file.unlink()
+    note_file.mkdir()  # a directory in the file's place: an OS-level failure
+    entry = zettel_service.get_note_signals([note.id])[note.id]
+    assert (entry["status"], entry["reason"]) == ("unreadable", "read_failed")
+    assert entry["verification"]["error"] == "its file couldn't be read"
+
+    note_file.rmdir()
+    note_file.write_text("---\nid: [unclosed\ntitle: : :\n---\nGarbled.\n")
+    entry = zettel_service.get_note_signals([note.id])[note.id]
+    assert (entry["status"], entry["reason"]) == ("unreadable", "parse_failed")
+    assert entry["verification"]["error"] == "its file doesn't parse"
 
 
 def test_create_link(zettel_service):

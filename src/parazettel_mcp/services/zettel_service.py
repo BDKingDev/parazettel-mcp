@@ -34,6 +34,13 @@ _UNSET = object()
 # Frontmatter key (in note.metadata) of the record written by an explicit
 # "mark verified": its date, basis, scope and the self-reported verifier.
 VERIFICATION_KEY = "verification"
+# Why a note's file gave no note, by the ``reason`` get_note_signals reports for
+# an ``unreadable`` entry. One wording for the service's error and the tool's
+# header.
+UNREADABLE_NOTE_REASONS = {
+    "read_failed": "its file couldn't be read",
+    "parse_failed": "its file doesn't parse",
+}
 # How long a write waits for another process's write to finish. Generous: a full
 # rebuild of a large vault (re-embedding on CPU) can hold the lock for minutes.
 _WRITE_LOCK_TIMEOUT_SECONDS = 600.0
@@ -490,7 +497,8 @@ class ZettelService:
         Never records a retrieval and never writes Markdown, so inspecting the
         signals can't change them. A note that doesn't exist is
         ``{"status": "not_found"}``; one whose file won't parse or can't be
-        read is ``"unreadable"``, with ``"reason"`` saying which (its index
+        read is ``"unreadable"``, with ``"reason"`` saying which
+        (``"read_failed"`` or ``"parse_failed"``; its index
         signals are still read). Each part
         (``retrievals``, ``citations``, ``verification``) has its own status, so
         a signal that was never recorded (``none``) is not confused with one
@@ -507,17 +515,18 @@ class ZettelService:
                 logger.warning("Could not read note %s for its signals: %s", note_id, exc)
                 # repository.get wraps every failure in IOError; an OS-level
                 # one (permissions, a directory in the file's place) is its cause.
-                os_error = isinstance(exc.__cause__, OSError)
+                reason = (
+                    "read_failed"
+                    if isinstance(exc.__cause__, OSError)
+                    else "parse_failed"
+                )
                 result[note_id] = {
                     "status": "unreadable",
-                    "reason": "unreadable" if os_error else "unparseable",
+                    "reason": reason,
                     "title": None,
                     "verification": {
                         "status": "unavailable",
-                        "error": (
-                            "its file couldn't be read" if os_error
-                            else "its file doesn't parse"
-                        ),
+                        "error": UNREADABLE_NOTE_REASONS[reason],
                     },
                 }
                 continue
