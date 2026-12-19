@@ -90,21 +90,27 @@ def test_rerank_rpc_round_trip(daemon_server):
     assert proxy.rerank("query", ["ab", "abcd"]) == [2.0, 4.0]
 
 
-def test_rerank_rpc_surfaces_reranker_error_as_reranker_error(daemon_server):
-    """A daemon-side RerankerError relays back to the client as RerankerError.
+def test_rerank_rpc_says_not_configured_as_its_own_type(daemon_server):
+    """A daemon with no reranker relays RerankerNotConfiguredError.
 
-    The facade's dedup path catches RerankerError specifically (fail loud, no
-    silent BM25 fallback), so the type must survive the RPC boundary — which it
-    does only because client.ERROR_REGISTRY maps it.
+    The facade tells "this backend has the confirm off" (keep the candidates
+    unconfirmed) from a reranker that failed (fail loud), so the subtype must
+    survive the RPC boundary, which it does only because ERROR_REGISTRY maps it.
+    It stays a RerankerError for a facade on older code.
     """
-    from parazettel_mcp.services.reranker import RerankerError
+    from parazettel_mcp.services.reranker import (
+        RerankerError,
+        RerankerNotConfiguredError,
+    )
 
     daemon_server.zettel_service._reranker = None  # disabled -> rerank raises
     proxy = RemoteServiceProxy(
         DaemonRpcClient(daemon_server.base_url, timeout_seconds=10), "zettel_service"
     )
-    with pytest.raises(RerankerError):
+    with pytest.raises(RerankerNotConfiguredError) as excinfo:
         proxy.rerank("query", ["a"])
+    assert isinstance(excinfo.value, RerankerError)
+    assert "fastembed" in str(excinfo.value)
 
 
 def test_daemon_rejects_non_loopback_bind():

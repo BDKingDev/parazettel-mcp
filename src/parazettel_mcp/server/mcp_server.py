@@ -26,7 +26,11 @@ from parazettel_mcp.models.schema import (
     NoteStatus,
     NoteType,
 )
-from parazettel_mcp.services.reranker import RerankerError, reranker_enabled
+from parazettel_mcp.services.reranker import (
+    RerankerError,
+    RerankerNotConfiguredError,
+    reranker_enabled,
+)
 from parazettel_mcp.services.search_service import SearchService
 from parazettel_mcp.services.zettel_service import ZettelService
 from parazettel_mcp.storage.note_repository import links_section_lines
@@ -530,6 +534,21 @@ class ZettelkastenMcpServer:
             # Routes to the data-owning service: in-process in direct mode, over
             # RPC to the daemon (where the model is pre-warmed) in daemon mode.
             scores = self.zettel_service.rerank(query, documents)
+        except RerankerNotConfiguredError:
+            # The backend runs without a reranker (a daemon started with the
+            # confirm off, or without fastembed) while this facade's own
+            # environment has it on. Nothing failed: the backend owns the
+            # reranker, so its answer stands. Stop asking, and say so once.
+            self._rerank_enabled = False
+            logger.warning(
+                "The backend has no dedup reranker, although it is enabled in "
+                "this process's environment. Duplicate candidates are reported "
+                "unconfirmed, so expect more false positives. The daemon's own "
+                "environment decides this; restart it with "
+                "PARAZETTEL_DEDUP_RERANK_MODEL set and fastembed installed to "
+                "confirm candidates."
+            )
+            return candidates
         except RerankerError:
             logger.error(
                 "dedup rerank FAILED after %.1fs — surfacing error (no BM25 "

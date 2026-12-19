@@ -377,7 +377,7 @@ Key runtime settings:
 - `--daemon-idle-timeout`: daemon idle-shutdown window in seconds (default 3600; `0` keeps it always-on). Set in code, not via env var.
 - `PARAZETTEL_MCP_TRANSPORT` / `--transport`: MCP transport, `stdio` or `sse`
 
-A running daemon keeps the environment it was started with: changing these settings only in the MCP client's environment doesn't reconfigure it until the daemon restarts.
+A running daemon keeps the environment it was started with: changing these settings only in the MCP client's environment doesn't reconfigure it until the daemon restarts. For the dedup confirm, the daemon owns the cross-encoder, so candidates are confirmed only when both the client and the daemon have it on: a client can turn it off for itself, and when the daemon has it off (or has no `fastembed`) the client reports its candidates unconfirmed and logs one warning.
 
 `PARAZETTEL_KUZU_BUFFER_POOL_BYTES` has been removed; it is ignored with a warning.
 

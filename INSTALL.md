@@ -60,7 +60,7 @@ Optional tuning:
 - `PARAZETTEL_DEDUP_MIN_BM25`: lexical dedup-on-create floor (default 1.5)
 - `PARAZETTEL_DEDUP_RERANK_MODEL`: dedup confirm cross-encoder (default `Xenova/ms-marco-MiniLM-L-6-v2`, needs `fastembed`; empty disables it). The duplicate score threshold is calibrated for the default model, so another model may need recalibration.
 
-A running daemon keeps the environment it was started with: changing a setting only in the MCP client's environment doesn't reconfigure it until the daemon restarts.
+A running daemon keeps the environment it was started with: changing a setting only in the MCP client's environment doesn't reconfigure it until the daemon restarts. The daemon owns the dedup cross-encoder: when it runs without one, a client that asks for a confirm reports its candidates unconfirmed and logs one warning.
 
 Legacy compatibility:
 

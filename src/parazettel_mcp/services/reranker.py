@@ -52,6 +52,15 @@ class RerankerError(RuntimeError):
     """The dedup reranker failed (load error or scoring error)."""
 
 
+class RerankerNotConfiguredError(RerankerError):
+    """This backend has no dedup reranker: nothing failed, the confirm is off.
+
+    Its own type so a facade that asked a daemon for a rerank can tell "the
+    daemon runs without one" (keep the candidates unconfirmed) from a reranker
+    that broke (fail loudly). Still a RerankerError for a caller on older code.
+    """
+
+
 class RerankerLoadTimeoutError(RerankerError):
     """The cross-encoder model did not finish loading within the timeout.
 
@@ -134,10 +143,13 @@ class FastEmbedReranker:
         try:
             from fastembed.rerank.cross_encoder import TextCrossEncoder
         except ImportError as exc:
+            # reranker_enabled already turned the confirm off where fastembed is
+            # not installed, so reaching this means it is installed and broken.
             raise RerankerError(
-                "The dedup reranker needs fastembed's cross-encoder support. "
-                "Install the optional dependency group: "
-                "pip install 'parazettel-mcp[embeddings-lite]'"
+                "The dedup reranker could not import fastembed's cross-encoder, "
+                f"although fastembed is installed: {exc}. Repair the install "
+                "(often a broken onnxruntime), or set "
+                "PARAZETTEL_DEDUP_RERANK_MODEL= (empty) to turn the confirm off."
             ) from exc
         cache_path = os.getenv("FASTEMBED_CACHE_PATH") or "(fastembed default)"
         logger.info(
@@ -313,6 +325,40 @@ class FastEmbedReranker:
 
 
 _warned_fastembed_missing = False
+_warn_lock = threading.Lock()
+
+
+def _configured_model(config) -> str:  # type: ignore[no-untyped-def]
+    """The configured cross-encoder model name; empty means the confirm is off."""
+    return (getattr(config, "dedup_rerank_model", "") or "").strip()
+
+
+def _fastembed_installed() -> bool:
+    """Whether fastembed can be located, without importing it."""
+    try:
+        return importlib.util.find_spec("fastembed") is not None
+    except ValueError:
+        # find_spec raises for a module already in sys.modules whose __spec__
+        # is None. It is loaded, so it is there.
+        return True
+
+
+def _warn_fastembed_missing_once(model: str) -> None:
+    global _warned_fastembed_missing
+    # The daemon serves requests on threads; without the lock two first calls
+    # could both warn.
+    with _warn_lock:
+        if _warned_fastembed_missing:
+            return
+        _warned_fastembed_missing = True
+    logger.warning(
+        "dedup reranker off: %s needs fastembed, which isn't installed. "
+        "Duplicate candidates are reported unconfirmed, so expect more "
+        "false positives. Install parazettel-mcp[embeddings-lite] to "
+        "confirm them, or set PARAZETTEL_DEDUP_RERANK_MODEL= (empty) "
+        "to turn the confirm off without this warning.",
+        model,
+    )
 
 
 def reranker_enabled(config) -> bool:  # type: ignore[no-untyped-def]
@@ -330,23 +376,13 @@ def reranker_enabled(config) -> bool:  # type: ignore[no-untyped-def]
     installed still fails loudly. ``find_spec`` locates the package without
     importing its C extensions, so this stays safe to call from the facade.
     """
-    global _warned_fastembed_missing
     if not getattr(config, "embedding_enabled", False):
         return False
-    model = (getattr(config, "dedup_rerank_model", "") or "").strip()
+    model = _configured_model(config)
     if not model:
         return False
-    if importlib.util.find_spec("fastembed") is None:
-        if not _warned_fastembed_missing:
-            _warned_fastembed_missing = True
-            logger.warning(
-                "dedup reranker off: %s needs fastembed, which isn't installed. "
-                "Duplicate candidates are reported unconfirmed, so expect more "
-                "false positives. Install parazettel-mcp[embeddings-lite] to "
-                "confirm them, or set PARAZETTEL_DEDUP_RERANK_MODEL= (empty) "
-                "to turn the confirm off without this warning.",
-                model,
-            )
+    if not _fastembed_installed():
+        _warn_fastembed_missing_once(model)
         return False
     return True
 
@@ -360,7 +396,7 @@ def build_reranker(config) -> Optional[RerankerProvider]:  # type: ignore[no-unt
     """
     if not reranker_enabled(config):
         return None
-    model = (getattr(config, "dedup_rerank_model", "") or "").strip()
+    model = _configured_model(config)
     # Device is configured independently of the embedder and defaults to CPU. The
     # reranker now lives once in the data-owning service (the daemon), not in every
     # facade, so the old GPU-flap risk (each session stacking a cross-encoder onto

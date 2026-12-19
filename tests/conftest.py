@@ -60,6 +60,38 @@ def _disable_dedup_reranker():
 
 
 @pytest.fixture
+def fastembed_missing(monkeypatch):
+    """Make fastembed look uninstalled: not found, and not importable.
+
+    What an install with only the sentence-transformers ``embeddings`` extra
+    looks like. Also resets the reranker's warn-once flag, so a test sees the
+    warning whatever ran before it.
+    """
+    import builtins
+    import importlib.util
+    import sys
+
+    from parazettel_mcp.services import reranker
+
+    real_find_spec, real_import = importlib.util.find_spec, builtins.__import__
+
+    def find_spec(name, *args, **kwargs):
+        return None if name == "fastembed" else real_find_spec(name, *args, **kwargs)
+
+    def no_fastembed(name, *args, **kwargs):
+        if name == "fastembed" or name.startswith("fastembed."):
+            raise ImportError("fastembed not installed")
+        return real_import(name, *args, **kwargs)
+
+    for name in list(sys.modules):
+        if name == "fastembed" or name.startswith("fastembed."):
+            monkeypatch.delitem(sys.modules, name, raising=False)
+    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
+    monkeypatch.setattr(builtins, "__import__", no_fastembed)
+    monkeypatch.setattr(reranker, "_warned_fastembed_missing", False)
+
+
+@pytest.fixture
 def temp_dirs():
     """Create workspace-local directories for notes and the index database."""
     test_root = (

@@ -292,31 +292,14 @@ class TestIntegration:
         assert not note_file.exists()
         assert "deleted successfully" not in delete(note_id=note.id)
 
-    def test_near_duplicate_create_without_fastembed(self, monkeypatch, caplog):
+    def test_near_duplicate_create_without_fastembed(
+        self, monkeypatch, caplog, fastembed_missing
+    ):
         """With embeddings on but no fastembed (the sentence-transformers-only
         extra), a create whose duplicate check finds a candidate reports it
         instead of failing on the missing cross-encoder, and says why once."""
-        import builtins
-        import importlib.util
-
         from parazettel_mcp.config import DEFAULT_DEDUP_RERANK_MODEL
-        from parazettel_mcp.services import reranker
 
-        real_find_spec, real_import = importlib.util.find_spec, builtins.__import__
-
-        def no_fastembed(name, *args, **kwargs):
-            if name == "fastembed" or name.startswith("fastembed."):
-                raise ImportError("fastembed not installed")
-            return real_import(name, *args, **kwargs)
-
-        def find_spec(name, *args, **kwargs):
-            if name == "fastembed":
-                return None
-            return real_find_spec(name, *args, **kwargs)
-
-        monkeypatch.setattr(importlib.util, "find_spec", find_spec)
-        monkeypatch.setattr(builtins, "__import__", no_fastembed)
-        monkeypatch.setattr(reranker, "_warned_fastembed_missing", False)
         monkeypatch.setattr(config, "embedding_enabled", True)
         monkeypatch.setattr(config, "embedding_provider", "hash")
         monkeypatch.setattr(config, "dedup_rerank_model", DEFAULT_DEDUP_RERANK_MODEL)
