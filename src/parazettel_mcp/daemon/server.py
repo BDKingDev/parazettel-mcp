@@ -212,6 +212,7 @@ ALLOWED_SERVICE_METHODS: Dict[str, Set[str]] = {
         "get_linked_notes",
         "rebuild_index",
         "rebuild_status",
+        "vault_status",
         "check_consistency",
         "export_note",
         "find_similar_notes",

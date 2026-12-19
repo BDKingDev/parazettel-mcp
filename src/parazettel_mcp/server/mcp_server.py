@@ -34,7 +34,13 @@ from parazettel_mcp.services.reranker import (
     RerankerNotConfiguredError,
     reranker_enabled,
 )
+from parazettel_mcp.runtime_info import RUNTIME_INFO
 from parazettel_mcp.services.search_service import SearchService
+from parazettel_mcp.services.vault_health import (
+    format_status,
+    health_problems,
+    semantic_search_gap,
+)
 from parazettel_mcp.services.zettel_service import (
     UNREADABLE_NOTE_REASONS,
     ZettelService,
@@ -285,6 +291,33 @@ class ZettelkastenMcpServer:
     def close(self) -> None:
         """Release resources held by the MCP server."""
         self.backend.close()
+
+    def _vault_status(self) -> Dict[str, Any]:
+        """The backend's status, from the process that owns the index.
+
+        Raises when the backend can't answer, which includes a daemon started
+        before this call existed.
+        """
+        status = self.zettel_service.vault_status()
+        if not isinstance(status, dict):
+            raise RuntimeError("the backend returned no status")
+        return status
+
+    def _semantic_gap(self) -> Optional[str]:
+        """Why an empty semantic result can't be trusted right now, or None.
+
+        Asked of the backend, because the backend does the embedding: this
+        process's own environment can say embeddings are on while the daemon
+        runs without them. A daemon too old to answer falls back to this
+        process's setting, which is what the tools used before.
+        """
+        try:
+            return semantic_search_gap(self._vault_status())
+        except Exception as exc:
+            logger.debug("Vault status unavailable for a semantic tool: %s", exc)
+            if config.embedding_enabled:
+                return None
+            return "Semantic search is off: embeddings are disabled."
 
     def format_error_response(self, error: Exception) -> str:
         """Format an error response in a consistent way.
@@ -1819,10 +1852,11 @@ class ZettelkastenMcpServer:
                     text, limit=max(1, int(limit))
                 )
                 if not results:
-                    if not config.embedding_enabled:
+                    gap = self._semantic_gap()
+                    if gap:
                         return (
-                            "Semantic tag search needs embeddings enabled. Use "
-                            "pzk_get_all_tags and pick the closest tag by eye."
+                            f"{gap} Use pzk_get_all_tags and pick the closest "
+                            "tag by eye."
                         )
                     return (
                         "No tags to suggest yet — the vault has no tags. Mint a "
@@ -1864,10 +1898,11 @@ class ZettelkastenMcpServer:
                     text, limit=max(1, int(limit))
                 )
                 if not results:
-                    if not config.embedding_enabled:
+                    gap = self._semantic_gap()
+                    if gap:
                         return (
-                            "Semantic area search needs embeddings enabled. Use "
-                            "pzk_list_areas and pick the area by topic."
+                            f"{gap} Use pzk_list_areas and pick the area by "
+                            "topic."
                         )
                     return (
                         "No areas to suggest. Create one with pzk_create_area, or "
@@ -1955,12 +1990,17 @@ class ZettelkastenMcpServer:
                     text, threshold, limit
                 )
                 if not similar:
+                    gap = self._semantic_gap()
+                    if gap:
+                        return (
+                            f"No result, and that says nothing about novelty. {gap} "
+                            "Use pzk_search_notes with the key terms instead."
+                        )
                     return (
                         f"No semantically similar notes found (threshold {threshold}). "
                         "This content is likely novel to the vault — but recall is "
                         "imperfect, so an empty result does not PROVE novelty; "
-                        "if a related note comes to mind, link it by hand. "
-                        "If embeddings are disabled, use pzk_search_notes instead."
+                        "if a related note comes to mind, link it by hand."
                     )
                 output = f"Found {len(similar)} semantically similar notes:\n\n"
                 for i, (note, similarity) in enumerate(similar, 1):
@@ -2180,6 +2220,32 @@ class ZettelkastenMcpServer:
                 # Provide a detailed error message
                 logger.error(f"Failed to rebuild index: {e}", exc_info=True)
                 return self.format_error_response(e)
+
+        @self.mcp.tool(name="pzk_status")
+        def pzk_status() -> str:
+            """Report whether the vault is healthy, and what is running.
+
+            Lists any problem first (semantic search off, notes without
+            vectors, a GPU install running on the CPU, a daemon on other code
+            than this server, an unreadable index), then the version, commit,
+            notes indexed, vectors stored and the embedding device asked for
+            and in use. Call it when a search result looks wrong, above all
+            before reading an empty semantic result as "nothing similar
+            exists". pzk_briefing shows the same problems, and nothing when
+            there are none.
+            """
+            try:
+                status = self._vault_status()
+            except Exception as e:
+                logger.warning("Vault status unavailable: %s", e)
+                return (
+                    f"Vault health could not be checked ({e}). If the daemon "
+                    "was started before this tool existed, restart it with "
+                    "scripts/update_deployed.ps1."
+                )
+            return format_status(
+                status, health_problems(status, RUNTIME_INFO.get("commit"))
+            )
 
         @self.mcp.tool(name="pzk_rebuild_status")
         def pzk_rebuild_status() -> str:
@@ -2975,6 +3041,20 @@ class ZettelkastenMcpServer:
             today = _dt.date.today()
             sections: List[str] = [f"Vault briefing — {today.isoformat()}"]
 
+            # Health is shown only when something is wrong.
+            semantic_gap: Optional[str] = None
+            try:
+                status = self._vault_status()
+                semantic_gap = semantic_search_gap(status)
+                problems = health_problems(status, RUNTIME_INFO.get("commit"))
+                if problems:
+                    noun = "problem" if len(problems) == 1 else "problems"
+                    lines = [f"Vault health — {len(problems)} {noun}:"]
+                    lines.extend(f"- {problem}" for problem in problems)
+                    sections.append("\n".join(lines))
+            except Exception as e:
+                sections.append(f"Vault health: could not be checked ({e})")
+
             try:
                 projects = self.zettel_service.search_notes(
                     note_type=NoteType.PROJECT
@@ -3049,11 +3129,18 @@ class ZettelkastenMcpServer:
             except Exception as e:
                 sections.append(f"Recent notes: unavailable ({e})")
 
-            sections.append(
-                "Before starting new work, check the vault for relevant prior "
-                "knowledge: pzk_find_similar_to_text with the task described "
-                "as a full sentence."
-            )
+            if semantic_gap:
+                sections.append(
+                    "Before starting new work, check the vault for relevant "
+                    "prior knowledge: pzk_search_notes with the task's key "
+                    "terms (semantic search is not usable, see above)."
+                )
+            else:
+                sections.append(
+                    "Before starting new work, check the vault for relevant "
+                    "prior knowledge: pzk_find_similar_to_text with the task "
+                    "described as a full sentence."
+                )
             return "\n\n".join(sections)
 
         @self.mcp.tool(name="pzk_get_neighborhood")
