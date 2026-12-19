@@ -5,6 +5,7 @@ from pathlib import Path
 from parazettel_mcp.config import (
     DEFAULT_DAEMON_IDLE_TIMEOUT_SECONDS,
     DEFAULT_DEDUP_MIN_BM25,
+    DEFAULT_DEDUP_RERANK_MODEL,
     DEFAULT_INDEX_DB_NAME,
     ZettelkastenConfig,
 )
@@ -26,6 +27,16 @@ def test_daemon_idle_timeout_constant_is_one_hour():
 def test_dedup_min_bm25_field_uses_constant(monkeypatch):
     monkeypatch.delenv("PARAZETTEL_DEDUP_MIN_BM25", raising=False)
     assert ZettelkastenConfig().dedup_min_bm25 == DEFAULT_DEDUP_MIN_BM25
+
+
+def test_dedup_rerank_model_field_uses_constant(monkeypatch):
+    """The confirm threshold is calibrated to this model; a changed default
+    without a re-derived threshold should fail here, not in the vault."""
+    monkeypatch.delenv("PARAZETTEL_DEDUP_RERANK_MODEL", raising=False)
+    assert DEFAULT_DEDUP_RERANK_MODEL == "Xenova/ms-marco-MiniLM-L-6-v2"
+    assert ZettelkastenConfig().dedup_rerank_model == DEFAULT_DEDUP_RERANK_MODEL
+    monkeypatch.setenv("PARAZETTEL_DEDUP_RERANK_MODEL", " other/model ")
+    assert ZettelkastenConfig().dedup_rerank_model == "other/model"
 
 
 def test_legacy_kuzu_path_maps_to_sibling_index(tmp_path, monkeypatch):

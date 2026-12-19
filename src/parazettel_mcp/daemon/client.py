@@ -12,7 +12,11 @@ from parazettel_mcp.storage.index_db import (
     GraphDatabaseReadOnlyError,
     NoteNotFoundError,
 )
-from parazettel_mcp.services.reranker import RerankerError, RerankerLoadTimeoutError
+from parazettel_mcp.services.reranker import (
+    RerankerError,
+    RerankerLoadTimeoutError,
+    RerankerNotConfiguredError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +60,9 @@ ERROR_REGISTRY = {
     # surface them (a wedged/failed rerank must fail loud, not silently degrade).
     "RerankerError": RerankerError,
     "RerankerLoadTimeoutError": RerankerLoadTimeoutError,
+    # Not a failure: the daemon runs without a reranker. The facade keeps its
+    # candidates unconfirmed instead of failing the create.
+    "RerankerNotConfiguredError": RerankerNotConfiguredError,
     "RuntimeError": RuntimeError,
     "ValueError": ValueError,
     "NoteNotFoundError": NoteNotFoundError,

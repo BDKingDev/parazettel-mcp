@@ -10,7 +10,10 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 from parazettel_mcp.config import config
-from parazettel_mcp.services.reranker import RerankerError, build_reranker
+from parazettel_mcp.services.reranker import (
+    RerankerNotConfiguredError,
+    build_reranker,
+)
 from parazettel_mcp.models.schema import (
     Link,
     LinkType,
@@ -174,14 +177,16 @@ class ZettelService:
         The reranker is owned by this service so the heavy model loads ONCE in
         this process (pre-warmed on the main thread). In daemon mode the facade
         invokes this over RPC instead of importing fastembed itself. Raises
-        :class:`RerankerError` when the reranker is not configured here, or when
-        the load/scoring fails — the caller surfaces that loudly rather than
-        silently degrading dedup.
+        :class:`RerankerNotConfiguredError` when this service runs without a
+        reranker (the caller keeps its candidates unconfirmed), and
+        :class:`RerankerError` when the load/scoring fails — the caller
+        surfaces that loudly rather than silently degrading dedup.
         """
         if self._reranker is None:
-            raise RerankerError(
-                "dedup reranker is not configured on this server "
-                "(embeddings disabled or no PARAZETTEL_DEDUP_RERANK_MODEL set)"
+            raise RerankerNotConfiguredError(
+                "dedup reranker is not configured on this server: embeddings "
+                "are disabled, PARAZETTEL_DEDUP_RERANK_MODEL is empty, or "
+                "fastembed is not installed"
             )
         return self._reranker.score(query, list(documents))
 

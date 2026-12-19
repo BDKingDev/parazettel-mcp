@@ -461,6 +461,45 @@ class TestMcpServer:
         assert "sem-dup-1" in result
         self.mock_zettel_service.create_note.assert_not_called()
 
+    def test_dedup_keeps_candidates_when_the_backend_has_no_reranker(self, caplog):
+        """The facade asks, the backend (a daemon started with the confirm off,
+        or without fastembed) says it has no reranker: the candidates stay
+        unconfirmed, as when the confirm is off here, and it is logged once.
+        It must not fail every near-duplicate create."""
+        from parazettel_mcp.services.reranker import RerankerNotConfiguredError
+
+        existing = SimpleNamespace(
+            id="dup-1", title="An idea", content="The claim.",
+            tags=[], note_type=NoteType.PERMANENT,
+        )
+        self.mock_search_service.search_combined.return_value = []
+        self.mock_zettel_service.find_similar_to_text.return_value = [(existing, 0.9)]
+        self.server._rerank_enabled = True
+        self.mock_zettel_service.rerank.side_effect = RerankerNotConfiguredError(
+            "dedup reranker is not configured on this server"
+        )
+        mock_area = MagicMock()
+        mock_area.note_type = NoteType.AREA
+        self.mock_zettel_service.get_note.return_value = mock_area
+        create_note_func = self.registered_tools["pzk_create_note"]
+
+        with caplog.at_level("WARNING"):
+            results = [
+                create_note_func(
+                    title="An idea", content="The claim, again.",
+                    note_type="permanent", source="transcript", area_id="area123",
+                )
+                for _ in range(2)
+            ]
+
+        for result in results:
+            assert "Not created" in result, result
+            assert "dup-1" in result
+        assert self.mock_zettel_service.rerank.call_count == 1  # asked once
+        warned = [r for r in caplog.records if "has no dedup reranker" in r.getMessage()]
+        assert len(warned) == 1
+        self.mock_zettel_service.create_note.assert_not_called()
+
     def test_dedup_merges_lexical_and_semantic_without_double_counting(self):
         """A note surfaced by BOTH sources is reranked once, not twice."""
         dup = SimpleNamespace(

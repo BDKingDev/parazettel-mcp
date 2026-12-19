@@ -1,5 +1,8 @@
 """Tests for the dedup cross-encoder reranker (no heavy ML deps required)."""
 
+import builtins
+import importlib.machinery
+import importlib.util
 import sys
 import threading
 import time
@@ -16,6 +19,93 @@ from parazettel_mcp.services.reranker import (
     build_reranker,
     reranker_enabled,
 )
+
+
+@pytest.fixture(autouse=True)
+def _fastembed_found(monkeypatch):
+    """Report fastembed as installed, so the on/off tests don't depend on
+    whether this environment has it (no test here loads the real model)."""
+    real_find_spec = importlib.util.find_spec
+
+    def find_spec(name, *args, **kwargs):
+        if name == "fastembed":
+            return importlib.machinery.ModuleSpec("fastembed", None)
+        return real_find_spec(name, *args, **kwargs)
+
+    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
+
+
+def test_reranker_off_with_one_warning_when_fastembed_is_missing(
+    fastembed_missing, caplog
+):
+    cfg = ZettelkastenConfig(embedding_enabled=True, dedup_rerank_model="x/model")
+    with caplog.at_level("WARNING", logger="parazettel_mcp.services.reranker"):
+        assert reranker_enabled(cfg) is False
+        assert build_reranker(cfg) is None
+        assert reranker_enabled(cfg) is False
+    warnings = [r for r in caplog.records if "needs fastembed" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "embeddings-lite" in warnings[0].getMessage()
+
+
+def test_an_empty_model_turns_the_confirm_off_without_a_warning(
+    fastembed_missing, caplog
+):
+    """The empty model is the way to silence the missing-package warning, so it
+    must not warn even where fastembed really is missing."""
+    for value in ("", "   "):
+        cfg = ZettelkastenConfig(embedding_enabled=True, dedup_rerank_model=value)
+        with caplog.at_level("WARNING", logger="parazettel_mcp.services.reranker"):
+            assert reranker_enabled(cfg) is False
+            assert build_reranker(cfg) is None
+    assert caplog.records == []
+
+
+def test_a_loaded_fastembed_without_a_spec_counts_as_installed(monkeypatch):
+    """find_spec raises ValueError for a module in sys.modules whose __spec__
+    is None (a stub, or an oddly built package). It is loaded, so it is there:
+    the question must not crash the facade's startup."""
+
+    def find_spec(name, *args, **kwargs):
+        raise ValueError(f"{name}.__spec__ is None")
+
+    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
+    cfg = ZettelkastenConfig(embedding_enabled=True, dedup_rerank_model="x/model")
+
+    assert reranker_enabled(cfg) is True
+
+
+def test_a_broken_fastembed_fails_loudly_and_does_not_say_install_it(monkeypatch):
+    """fastembed is found but won't import (a broken onnxruntime, say). That is
+    not the missing-package case: scoring fails, and the message names the
+    import failure instead of telling the user to install what they have."""
+    monkeypatch.setattr(
+        FastEmbedReranker, "_preload_cuda_dlls", staticmethod(lambda: None)
+    )
+    for name in list(sys.modules):
+        if name == "fastembed" or name.startswith("fastembed."):
+            monkeypatch.delitem(sys.modules, name, raising=False)
+    real_import = builtins.__import__
+
+    def broken_fastembed(name, *args, **kwargs):
+        if name == "fastembed" or name.startswith("fastembed."):
+            raise ImportError("DLL load failed while importing onnxruntime")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", broken_fastembed)
+    cfg = ZettelkastenConfig(embedding_enabled=True, dedup_rerank_model="x/model")
+    assert reranker_enabled(cfg) is True  # found, so not degraded
+
+    reranker = build_reranker(cfg)
+    try:
+        with pytest.raises(RerankerError) as excinfo:
+            reranker.score("q", ["a"])
+    finally:
+        if reranker._load_thread is not None:
+            reranker._load_thread.join(timeout=5)
+    message = str(excinfo.value)
+    assert "DLL load failed while importing onnxruntime" in message
+    assert "pip install" not in message
 
 
 def test_build_returns_none_when_embeddings_disabled():
@@ -335,6 +425,18 @@ def test_reranker_enabled_matches_build_reranker():
     on = ZettelkastenConfig(embedding_enabled=True, dedup_rerank_model="x/model")
     assert reranker_enabled(on) is True
     assert (build_reranker(on) is not None) == reranker_enabled(on)
+
+
+def test_rerank_model_env_override(monkeypatch):
+    """PARAZETTEL_DEDUP_RERANK_MODEL sets the model; empty turns the confirm off."""
+    monkeypatch.setenv("PARAZETTEL_DEDUP_RERANK_MODEL", " x/other-model ")
+    cfg = ZettelkastenConfig(embedding_enabled=True)
+    assert cfg.dedup_rerank_model == "x/other-model"
+    monkeypatch.setenv("PARAZETTEL_DEDUP_RERANK_MODEL", "")
+    assert reranker_enabled(ZettelkastenConfig(embedding_enabled=True)) is False
+    monkeypatch.delenv("PARAZETTEL_DEDUP_RERANK_MODEL")
+    default = ZettelkastenConfig(embedding_enabled=True).dedup_rerank_model
+    assert default == "Xenova/ms-marco-MiniLM-L-6-v2"
 
 
 def test_build_passes_load_timeout_from_config():
