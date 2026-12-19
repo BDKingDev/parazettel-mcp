@@ -40,7 +40,7 @@ python -m parazettel_mcp.main --daemon-status
 python -m parazettel_mcp.main --stop-daemon
 ```
 
-The daemon's `/health` endpoint (e.g. `curl http://127.0.0.1:8766/health`) also reports `index` (`backend`, `path`, `notes`, `journal_mode`) and `embeddings` (`enabled`, `model_id`, `vectors_stored`, `generation`) — a quick check that the index is SQLite in WAL mode and that vectors exist for roughly every note.
+The daemon's `/health` endpoint (e.g. `curl http://127.0.0.1:8766/health`) also reports `index` (`backend`, `path`, `notes`, `journal_mode`) and `embeddings` (`enabled`, `model_id`, `device`, `active_device`, `vectors_stored`, `generation`) — a quick check that the index is SQLite in WAL mode and that vectors exist for roughly every note.
 
 The daemon shuts itself down after an idle period (default 3600s) during manual testing; override the window by passing `--daemon-idle-timeout <seconds>` when starting it manually (`0` keeps it always-on).
 

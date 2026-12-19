@@ -1271,6 +1271,28 @@ def test_release_thread_connection_reopens_on_next_use(note_repository):
     assert note_repository.index_status()["index"]["backend"] == "sqlite"
 
 
+def test_index_status_reports_the_embedding_device_in_use(note_repository):
+    """Health shows the device asked for and the one the model is really on,
+    so a GPU install that fell back to the CPU is visible."""
+    from types import SimpleNamespace
+
+    note_repository._embedding_provider = SimpleNamespace(
+        model_id="fastembed:m:4", device="cuda", active_device="cpu"
+    )
+    status = note_repository.index_status()["embeddings"]
+    assert (status["device"], status["active_device"]) == ("cuda", "cpu")
+
+    # A provider with no device notion (hash, sentence-transformers) is None.
+    note_repository._embedding_provider = SimpleNamespace(model_id="hash:4")
+    status = note_repository.index_status()["embeddings"]
+    assert (status["device"], status["active_device"]) == (None, None)
+
+    note_repository._embedding_provider = None
+    status = note_repository.index_status()["embeddings"]
+    assert status["enabled"] is False
+    assert (status["device"], status["active_device"]) == (None, None)
+
+
 def test_rebuild_invalidates_cached_vectors_even_without_embeddings(note_repository):
     """A rebuild clears the embeddings table; it must bump the generation so other
     processes reload their cached vector matrix, even when this process writes no

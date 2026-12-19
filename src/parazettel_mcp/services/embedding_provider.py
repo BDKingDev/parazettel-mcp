@@ -211,6 +211,7 @@ class FastEmbedProvider:
         "cuda": ["CUDAExecutionProvider", "CPUExecutionProvider"],
         "gpu": ["CUDAExecutionProvider", "CPUExecutionProvider"],
     }
+    _CPU_ONLY = ["CPUExecutionProvider"]
 
     def __init__(
         self,
@@ -231,6 +232,51 @@ class FastEmbedProvider:
         self._batch_size = max(1, int(batch_size))
         self._device = (device or "cpu").strip().lower()
         self._model = None  # lazy-loaded on first use
+        # The device the loaded model is really on ("cuda" / "cpu"), or None
+        # before the first load or when the session can't be inspected.
+        self.active_device: Optional[str] = None
+
+    @property
+    def device(self) -> str:
+        """The device asked for; ``active_device`` is the one in use."""
+        return self._device
+
+    @staticmethod
+    def _session_providers(model: Any) -> Optional[List[str]]:
+        """The ONNX session's execution providers, or None if unreachable.
+
+        fastembed keeps the onnxruntime session at ``model.model.model``. That
+        is not public API, so anything unexpected is "unknown", never an error.
+        """
+        try:
+            providers = model.model.model.get_providers()
+        except Exception:
+            return None
+        return list(providers) if providers else None
+
+    def _record_active_device(self, model: Any) -> None:
+        """Note the device the model landed on; warn on a silent CPU fallback.
+
+        onnxruntime does not raise when the CUDA provider can't load its
+        runtime DLLs (wrong CUDA major version, missing cuDNN): the session is
+        created on the CPU provider and only stderr says so, which a windowless
+        daemon does not have.
+        """
+        providers = self._session_providers(model)
+        if providers is None:
+            return
+        on_cuda = providers[0] == "CUDAExecutionProvider"
+        self.active_device = "cuda" if on_cuda else "cpu"
+        if self._device in self._DEVICE_PROVIDERS and not on_cuda:
+            logger.warning(
+                "Embeddings were asked to run on %s but the model is running on "
+                "the CPU (session providers: %s). onnxruntime could not load "
+                "its CUDA provider, usually because the installed CUDA/cuDNN "
+                "runtime DLLs are for a different CUDA version than this "
+                "onnxruntime-gpu build. Embedding still works, slowly.",
+                self._device,
+                providers,
+            )
 
     @staticmethod
     def _preload_cuda_dlls() -> None:
@@ -262,27 +308,31 @@ class FastEmbedProvider:
                     "(or [embeddings-lite-gpu] for CUDA)."
                 ) from exc
             kwargs: Dict[str, Any] = {"model_name": self.model_name}
-            providers = self._DEVICE_PROVIDERS.get(self._device)
-            if providers:
+            cuda_providers = self._DEVICE_PROVIDERS.get(self._device)
+            if cuda_providers:
                 self._preload_cuda_dlls()
-                kwargs["providers"] = providers
+            # Always name the providers. With none, fastembed tries CUDA first
+            # on an onnxruntime-gpu build, so a "cpu" device would run on the
+            # GPU whenever the CUDA DLLs happen to be loadable.
+            kwargs["providers"] = cuda_providers or self._CPU_ONLY
             try:
                 self._model = TextEmbedding(**kwargs)
             except Exception as exc:
                 # A CUDA providers list fails on a CPU-only onnxruntime build or
                 # when the GPU runtime libs are missing. Honour the documented
-                # "falls back to CPU" contract by retrying without `providers`
+                # "falls back to CPU" contract by retrying on the CPU provider
                 # rather than disabling embeddings entirely. Re-raise if we were
-                # already on the CPU path (no providers) — that's a real error.
-                if "providers" not in kwargs:
+                # already on the CPU path — that's a real error.
+                if not cuda_providers:
                     raise
                 logger.warning(
                     "fastembed CUDA init failed (%s); falling back to the CPU "
                     "execution provider.",
                     exc,
                 )
-                kwargs.pop("providers")
+                kwargs["providers"] = self._CPU_ONLY
                 self._model = TextEmbedding(**kwargs)
+            self._record_active_device(self._model)
         return self._model
 
     def _finalize(self, raw) -> List[List[float]]:  # type: ignore[no-untyped-def]

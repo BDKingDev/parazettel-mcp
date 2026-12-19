@@ -42,17 +42,16 @@ dev = [
 embeddings-lite = [
     "fastembed>=0.4.0",
 ]
-# Lite tier on the GPU: fastembed-gpu pulls onnxruntime-gpu, and the nvidia-*
-# wheels supply the CUDA 12 / cuDNN 9 runtime so no system CUDA toolkit is
-# needed (the provider calls onnxruntime.preload_dlls() to locate them). The
-# CUDA 12 build runs on newer CUDA drivers. Set PARAZETTEL_EMBEDDING_DEVICE=cuda.
+# Lite tier on the GPU: fastembed-gpu pulls onnxruntime-gpu, and onnxruntime's
+# own [cuda,cudnn] extras pull the CUDA and cuDNN runtime wheels for the CUDA
+# version that build was compiled against, so no system CUDA toolkit is needed
+# (the provider calls onnxruntime.preload_dlls() to locate them). Do not list
+# nvidia-* wheels here by hand: onnxruntime-gpu moved from CUDA 12 to CUDA 13
+# while this extra still named the -cu12 wheels, and it then ran on the CPU
+# without an error. Set PARAZETTEL_EMBEDDING_DEVICE=cuda.
 embeddings-lite-gpu = [
     "fastembed-gpu>=0.4.0",
-    "nvidia-cudnn-cu12",
-    "nvidia-cuda-runtime-cu12",
-    "nvidia-cublas-cu12",
-    "nvidia-cufft-cu12",
-    "nvidia-curand-cu12",
+    "onnxruntime-gpu[cuda,cudnn]>=1.27.0",
 ]
 embeddings = [
     "sentence-transformers>=5.0.0",
