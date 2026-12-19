@@ -333,7 +333,8 @@ It exists because the manual route fails in two ways:
   hold numpy and onnxruntime, so a sync fails part-way with `Access is denied`
   and leaves the venv half-installed. The script stops the daemon and this
   checkout's facades first, syncs with `--locked`, checks that the venv imports
-  (and has the CUDA provider when the GPU extra is installed), then runs
+  (and, when the GPU extra is installed, warns if the CUDA provider is listed
+  but cannot load its DLLs, in which case embeddings run on the CPU), then runs
   `restart_daemon.ps1` and checks `/health`.
 
 Stopping the facades disconnects open MCP client sessions from Parazettel;

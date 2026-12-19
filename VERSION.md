@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`update_deployed.ps1` checks that CUDA really loads.** It used to pass when `CUDAExecutionProvider` was merely listed. onnxruntime lists it whenever the GPU build is installed, and silently runs on the CPU when the CUDA runtime DLLs it was built for are missing. The script now loads the provider DLL and warns, before and after the restart, when it cannot.
 - **Dedup works on a sentence-transformers-only install.** With the `embeddings` extra but no `fastembed`, the dedup cross-encoder is turned off with one warning per process and duplicate candidates are reported unconfirmed, instead of every near-duplicate create failing. Unconfirmed candidates mean more creates are refused as duplicates; `check_duplicates=false` on the call overrides one.
 - **New `PARAZETTEL_DEDUP_RERANK_MODEL`** sets the confirm model; empty turns the confirm off with no warning. The duplicate score threshold is calibrated for the default model.
 - **The daemon decides whether candidates are confirmed.** A client with the confirm on, talking to a daemon that has it off (or has no `fastembed`), used to get an error on every near-duplicate create. It now gets the unconfirmed candidates and one warning. A client can still turn the confirm off for itself.
