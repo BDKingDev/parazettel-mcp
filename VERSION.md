@@ -1,5 +1,9 @@
 # Version History
 
+## Unreleased
+
+- **The `migration` extra is removed.** It only installed SQLAlchemy for the SQLAlchemy → Kuzu migration script, which was deleted in 69d364a (its models went in e77c847), so nothing has imported SQLAlchemy since. `pip install parazettel-mcp[migration]` now warns about the unknown extra and installs the package without it; `uv sync --extra migration` is an error. The stale `setup.py` no longer lists SQLAlchemy either.
+
 ## v0.6.1 (Current Release)
 
 **Release Date:** 2026-12-19
