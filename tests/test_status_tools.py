@@ -231,3 +231,112 @@ def test_an_old_daemon_falls_back_to_this_process_s_setting(harness, monkeypatch
 
     monkeypatch.setattr(cfg, "embedding_enabled", True)
     assert "vault has no tags" in harness.tools["pzk_suggest_tags"](text="x y")
+
+
+# --- note-to-note similarity when it is not semantic ------------------------
+
+
+def _note(note_id="n1", title="A note"):
+    note = MagicMock()
+    note.id, note.title, note.tags, note.content = note_id, title, [], "body"
+    note.links, note.inline_refs = [], []
+    return note
+
+
+def test_similar_notes_on_a_healthy_vault_reads_as_before(harness):
+    harness.zettel.find_similar_notes.return_value = [(_note("n2", "Other"), 0.8)]
+    out = harness.tools["pzk_find_similar_notes"](note_id="n1")
+    assert "Other" in out and "Verdict:" in out
+    assert "shared words" not in out and "Semantic search" not in out
+
+
+def test_similar_notes_says_when_matches_are_lexical_and_gives_no_semantic_verdict(
+    harness,
+):
+    harness.zettel.vault_status.return_value = _status(**DISABLED)
+    harness.zettel.find_similar_notes.return_value = [(_note("n2", "Other"), 0.4)]
+    out = harness.tools["pzk_find_similar_notes"](note_id="n1")
+    assert "Other" in out
+    assert "embeddings are disabled" in out
+    assert "shared words, tags and links" in out
+    assert out.index("embeddings are disabled") < out.index("Other")
+    # The verdict is calibrated for cosine scores; on a lexical 0.4 it would
+    # say "likely novel ... Safe to create".
+    assert "Verdict:" not in out
+
+
+def test_similar_notes_empty_and_lexical_does_not_read_as_nothing_similar(harness):
+    harness.zettel.vault_status.return_value = _status(**DISABLED)
+    harness.zettel.find_similar_notes.return_value = []
+    out = harness.tools["pzk_find_similar_notes"](note_id="n1")
+    assert "No similar notes found" in out
+    assert "embeddings are disabled" in out
+    assert "does not mean nothing similar exists" in out
+
+
+def test_similar_notes_says_when_most_notes_have_no_vector(harness):
+    harness.zettel.vault_status.return_value = _status(vectors_stored=400)
+    harness.zettel.find_similar_notes.return_value = [(_note("n2", "Other"), 0.8)]
+    out = harness.tools["pzk_find_similar_notes"](note_id="n1")
+    assert "400 of 1000" in out
+    assert "Verdict:" in out  # the scores that did come back are semantic
+
+    harness.zettel.find_similar_notes.return_value = []
+    out = harness.tools["pzk_find_similar_notes"](note_id="n1")
+    assert "400 of 1000" in out
+    assert "does not mean nothing similar exists" in out
+
+
+def test_tensions_on_a_healthy_vault_reads_as_before(harness):
+    harness.zettel.get_note.return_value = _note()
+    harness.zettel.get_linked_notes.return_value = []
+    harness.zettel.find_similar_notes.return_value = [(_note("n2", "Other"), 0.8)]
+    out = harness.tools["pzk_find_tensions"](note_id="n1")
+    assert "Other" in out
+    assert "shared words" not in out and "Semantic search" not in out
+
+    harness.zettel.find_similar_notes.return_value = []
+    out = harness.tools["pzk_find_tensions"](note_id="n1")
+    assert "semantic neighborhood is either empty or already linked" in out
+
+
+def test_tensions_says_when_candidates_are_lexical(harness):
+    harness.zettel.vault_status.return_value = _status(**DISABLED)
+    harness.zettel.get_note.return_value = _note()
+    harness.zettel.get_linked_notes.return_value = []
+    harness.zettel.find_similar_notes.return_value = [(_note("n2", "Other"), 0.4)]
+    out = harness.tools["pzk_find_tensions"](note_id="n1")
+    assert "Other" in out
+    assert "embeddings are disabled" in out
+    assert "shared words, tags and links" in out
+    assert out.index("embeddings are disabled") < out.index("Other")
+
+
+def test_tensions_empty_and_lexical_does_not_claim_an_empty_semantic_neighborhood(
+    harness,
+):
+    harness.zettel.vault_status.return_value = _status(**DISABLED)
+    harness.zettel.get_note.return_value = _note()
+    harness.zettel.get_linked_notes.return_value = []
+    harness.zettel.find_similar_notes.return_value = []
+    out = harness.tools["pzk_find_tensions"](note_id="n1")
+    assert "semantic neighborhood" not in out
+    assert "embeddings are disabled" in out
+    assert "does not mean nothing similar exists" in out
+
+
+def test_similar_notes_with_an_old_daemon_uses_this_process_s_setting(
+    harness, monkeypatch
+):
+    from parazettel_mcp.config import config as cfg
+
+    harness.zettel.vault_status.side_effect = RuntimeError("Unsupported RPC method")
+    harness.zettel.find_similar_notes.return_value = [(_note("n2", "Other"), 0.8)]
+
+    monkeypatch.setattr(cfg, "embedding_enabled", True)
+    out = harness.tools["pzk_find_similar_notes"](note_id="n1")
+    assert "Verdict:" in out and "shared words" not in out
+
+    monkeypatch.setattr(cfg, "embedding_enabled", False)
+    out = harness.tools["pzk_find_similar_notes"](note_id="n1")
+    assert "shared words, tags and links" in out and "Verdict:" not in out

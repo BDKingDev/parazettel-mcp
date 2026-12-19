@@ -126,7 +126,7 @@ All tools are prefixed `pzk_`.
 | `pzk_get_linked_notes` | Get notes linked to/from a note |
 | `pzk_get_all_tags` | List every tag in use across the vault (reuse these before inventing new ones) |
 | `pzk_suggest_tags` | Semantic tag search: the existing tags closest in meaning to a text — a free-text shortlist to reuse before minting (needs embeddings) |
-| `pzk_find_similar_notes` | Find notes similar to a given note (content-aware: title/content overlap plus shared tags/links) |
+| `pzk_find_similar_notes` | Find notes similar to a given note: semantic with embeddings, otherwise title/content overlap plus shared tags/links, and the result says which |
 | `pzk_find_central_notes` | Find most-connected notes |
 | `pzk_find_orphaned_notes` | Find notes with no connections |
 | `pzk_list_notes_by_date` | List notes by creation or update date |
@@ -141,7 +141,7 @@ All tools are prefixed `pzk_`.
 | `pzk_briefing` | One-call session orientation: active projects, due tasks, reminders, recent notes; leads with a health section only when something is wrong |
 | `pzk_ingest_batch` | Create many notes + links + tasks in one call, with `#N` cross-references; likely duplicates are created-and-flagged for review by default (`on_duplicate="skip"` for unattended auto-fold) |
 | `pzk_get_neighborhood` | Hop-grouped map of the knowledge-link neighborhood around a note (includes inline refs and stored link descriptions; area/project routing, including inline refs between a container and its own members in either direction, listed, not expanded, unless `include_routing`) |
-| `pzk_find_tensions` | Unlinked same-topic notes framed for a fold / link / contradicts judgment |
+| `pzk_find_tensions` | Unlinked same-topic notes framed for a fold / link / contradicts judgment; says when the neighbors are not semantic |
 
 ### Task management
 
