@@ -176,16 +176,41 @@ if 'embeddings' in extras:
 for name in mods:
     importlib.import_module(name)
 if 'embeddings-lite-gpu' in extras:
+    import ctypes, os
     import onnxruntime
     providers = onnxruntime.get_available_providers()
     if 'CUDAExecutionProvider' not in providers:
         sys.exit(f'onnxruntime has no CUDAExecutionProvider (has {providers})')
+    # Listed is not loadable: the provider DLL needs the CUDA runtime DLLs of
+    # the CUDA major version this onnxruntime was built for. When they are
+    # missing, a session silently comes back on the CPU provider.
+    preload = getattr(onnxruntime, 'preload_dlls', None)
+    if preload is not None:
+        preload()
+    dll = os.path.join(os.path.dirname(onnxruntime.__file__), 'capi', 'onnxruntime_providers_cuda.dll')
+    if os.name == 'nt':
+        try:
+            ctypes.WinDLL(dll)
+            print('CUDA_OK')
+        except OSError as exc:
+            print('CUDA_BROKEN onnxruntime', onnxruntime.__version__)
 from importlib.metadata import version
 print('venv ok: mcp', version('mcp'))
 "@
-& $py -c $check @Extras
-if ($LASTEXITCODE -ne 0) {
+# onnxruntime writes its own "Failed to load ..." lines to stderr; keep them
+# visible, they name the missing DLLs.
+$checkOut = @(& $py -c $check @Extras)
+$checkExit = $LASTEXITCODE
+$checkOut | Where-Object { $_ -notmatch '^CUDA_' } | ForEach-Object { Write-Host $_ }
+if ($checkExit -ne 0) {
   throw "The venv does not import cleanly; the daemon was NOT started on it. Fix the error above and re-run."
+}
+$cudaBroken = @($checkOut | Where-Object { $_ -match '^CUDA_BROKEN' }).Count -gt 0
+if ($cudaBroken) {
+  Write-Warning ("The GPU extra is installed but onnxruntime's CUDA provider cannot load its DLLs " +
+    "(see the 'Failed to load' lines above for which). Embeddings will run on the CPU: " +
+    "onnxruntime falls back without an error. The usual cause is an onnxruntime-gpu build " +
+    "for a different CUDA major version than the nvidia-* wheels in the extra.")
 }
 
 # --- 6. Restart on the new code, with the embedding environment --------------
@@ -202,6 +227,9 @@ if ($wantEmbeddings -and -not $health.embeddings.enabled) {
 Write-Host "--- Deployed ---"
 Write-Host "Version $($health.version), MCP SDK $($health.mcp_sdk), commit $(if ($health.commit) { $health.commit.Substring(0, 7) } else { 'unknown' })"
 Write-Host "Notes indexed: $($health.index.notes); embeddings: $(if ($health.embeddings.enabled) { "$($health.embeddings.model_id), $($health.embeddings.vectors_stored) vectors" } else { 'disabled' })"
+if ($cudaBroken) {
+  Write-Warning "CUDA did not load: embeddings are running on the CPU (see the warning above)."
+}
 if ($changes.Count -gt 0 -and $facades.Count -gt 0) {
   Write-Host "Open MCP client sessions were disconnected from Parazettel: reconnect the server in each client (or restart the client)."
 }
