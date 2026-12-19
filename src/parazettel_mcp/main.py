@@ -19,6 +19,7 @@ from parazettel_mcp.daemon.client import (
     set_daemon_recovery_hook,
 )
 from parazettel_mcp.daemon.server import ParazettelDaemonServer
+from parazettel_mcp.runtime_info import RUNTIME_INFO
 from parazettel_mcp.server.mcp_server import ZettelkastenMcpServer
 from parazettel_mcp.storage.file_lock import file_lock
 from parazettel_mcp.utils import setup_logging
@@ -227,6 +228,24 @@ def get_daemon_status() -> dict[str, object]:
     }
 
 
+def _format_commit_line(daemon_commit: object) -> str:
+    """Render the daemon's commit, flagging a daemon the checkout has moved past.
+
+    The daemon keeps the code it imported at start, so after a pull its commit
+    differs from this (fresh) process's until it is restarted.
+    """
+    if not isinstance(daemon_commit, str) or not daemon_commit:
+        return "Commit: unknown"
+    line = f"Commit: {daemon_commit[:7]}"
+    checkout_commit = RUNTIME_INFO["commit"]
+    if checkout_commit and checkout_commit != daemon_commit:
+        line += (
+            f" (checkout is at {checkout_commit[:7]}: restart the daemon "
+            "to run the checked-out code)"
+        )
+    return line
+
+
 def format_daemon_status(status: dict[str, object]) -> str:
     """Render daemon status as a human-readable CLI message."""
     lines = [f"Daemon URL: {status['base_url']}"]
@@ -239,6 +258,9 @@ def format_daemon_status(status: dict[str, object]) -> str:
         lines.append(f"Graph writable: {health.get('graph_writable')}")
         lines.append(f"Idle timeout: {health.get('idle_timeout_seconds')}")
         lines.append(f"Version: {health.get('version')}")
+        lines.append(f"MCP SDK: {health.get('mcp_sdk') or 'unknown'}")
+        lines.append(f"Python: {health.get('python') or 'unknown'}")
+        lines.append(_format_commit_line(health.get("commit")))
         return "\n".join(lines)
 
     if status["pid_running"]:
@@ -660,8 +682,11 @@ def main():
             _start_parent_death_watchdog()
             server = ZettelkastenMcpServer()
             server.run(config.server_transport)
-    except Exception as e:
-        logger.error(f"Error running server: {e}")
+    except Exception:
+        # logger.exception, not str(e): the stdio server fails with an
+        # ExceptionGroup whose message ("unhandled errors in a TaskGroup")
+        # names no cause; the traceback carries the sub-exceptions.
+        logger.exception("Error running server")
         sys.exit(1)
     finally:
         if daemon is not None:

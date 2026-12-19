@@ -504,6 +504,93 @@ def test_main_reports_daemon_status(monkeypatch, capsys, workspace_temp_dir):
     assert "PID: 1234" in output
 
 
+def _healthy_status(**health):
+    return {
+        "healthy": True,
+        "health": {"pid": 1234, "graph_writable": True, **health},
+        "pid": 1234,
+        "pid_running": True,
+        "pid_file": "daemon.pid",
+        "base_url": "http://127.0.0.1:8766",
+        "error": None,
+    }
+
+
+def test_daemon_status_shows_sdk_and_commit(monkeypatch):
+    """Status names the SDK and commit the daemon runs, not just the version."""
+    monkeypatch.setitem(main_module.RUNTIME_INFO, "commit", "a" * 40)
+
+    output = main_module.format_daemon_status(
+        _healthy_status(mcp_sdk="2.3.0", commit="a" * 40, python="3.13.12")
+    )
+
+    assert "MCP SDK: 2.3.0" in output
+    assert "Python: 3.13.12" in output
+    assert "Commit: aaaaaaa" in output
+    assert "restart" not in output.lower()
+
+
+def test_daemon_status_flags_a_daemon_older_than_the_checkout(monkeypatch):
+    """A daemon started on another commit runs stale code until restarted."""
+    monkeypatch.setitem(main_module.RUNTIME_INFO, "commit", "b" * 40)
+
+    output = main_module.format_daemon_status(
+        _healthy_status(mcp_sdk="2.3.0", commit="a" * 40, python="3.13.12")
+    )
+
+    assert "Commit: aaaaaaa" in output
+    assert "bbbbbbb" in output
+    assert "restart" in output.lower()
+
+
+def test_daemon_status_tolerates_a_daemon_that_reports_neither(monkeypatch):
+    """An older daemon's health has no SDK or commit; status still renders."""
+    output = main_module.format_daemon_status(_healthy_status())
+
+    assert "Parazettel daemon is running." in output
+    assert "MCP SDK: unknown" in output
+    assert "Commit: unknown" in output
+
+
+def test_main_logs_the_cause_inside_a_task_group_failure(
+    monkeypatch, caplog, workspace_temp_dir
+):
+    """The stdio server fails with an ExceptionGroup; str() of it names no cause.
+
+    "unhandled errors in a TaskGroup (1 sub-exception)" was the whole log line
+    when an unknown request killed the SDK 1.x receive loop, so the cause could
+    not be read from the log.
+    """
+    args = argparse.Namespace(
+        notes_dir=str(workspace_temp_dir / "notes"),
+        graph_db_path=str(workspace_temp_dir / "db" / "test_graph.kuzu"),
+        log_level="WARNING",
+        transport="stdio",
+        host="127.0.0.1",
+        port=8765,
+        backend_mode="direct",
+        run_daemon=False,
+        daemon_host="127.0.0.1",
+        daemon_port=8766,
+    )
+    server = MagicMock()
+    server.run.side_effect = ExceptionGroup(
+        "unhandled errors in a TaskGroup", [ValueError("the real cause")]
+    )
+    monkeypatch.setattr(main_module, "parse_args", lambda: args)
+    monkeypatch.setattr(main_module, "setup_logging", MagicMock())
+    monkeypatch.setattr(
+        main_module, "ZettelkastenMcpServer", MagicMock(return_value=server)
+    )
+
+    with caplog.at_level("ERROR"), pytest.raises(SystemExit) as excinfo:
+        main_module.main()
+
+    assert excinfo.value.code == 1
+    assert "Error running server" in caplog.text
+    assert "ValueError: the real cause" in caplog.text
+
+
 def test_main_stops_daemon_and_prints_result(monkeypatch, capsys, workspace_temp_dir):
     """main should stop the daemon and print the shutdown result."""
     args = argparse.Namespace(
