@@ -427,7 +427,17 @@ To compare search quality across backends, `scripts/search_eval.py` provides a `
 ## Running Tests
 
 ```bash
-uv sync --extra dev
+uv sync --locked --extra dev
+bash scripts/check.sh
+```
+
+`scripts/check.sh` is the merge gate: it runs `pytest tests -n 4 -q` with this
+checkout's venv. GitHub Actions (`.github/workflows/tests.yml`) runs the same
+script on Windows and Linux for every pull request and every push to `main`.
+On a deployed checkout, sync with `scripts/update_deployed.ps1` instead, so the
+embedding extra is kept. To run pytest directly:
+
+```bash
 .venv/bin/python -m pytest tests/ -n 4
 ```
 
