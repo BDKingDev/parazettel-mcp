@@ -1,0 +1,42 @@
+name: tests
+
+# The merge gate. Runs the same command as a local `bash scripts/check.sh`.
+# Windows is the deployed platform; Linux covers the POSIX code paths.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: pytest (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+
+      # --locked: fail if uv.lock is stale instead of re-resolving in CI.
+      # Only the dev extra: the suite needs no embedding backend or GPU.
+      - name: Install
+        run: uv sync --locked --extra dev
+
+      - name: Test
+        shell: bash
+        run: bash scripts/check.sh

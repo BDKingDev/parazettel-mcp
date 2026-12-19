@@ -17,6 +17,7 @@ from typing import Any, Dict, Optional, Set
 from parazettel_mcp.config import config
 from parazettel_mcp.daemon.client import DaemonBusyError
 from parazettel_mcp.daemon.codec import decode_value, encode_value
+from parazettel_mcp.runtime_info import RUNTIME_INFO
 from parazettel_mcp.services.search_service import SearchService
 from parazettel_mcp.services.zettel_service import ZettelService
 
@@ -559,6 +560,9 @@ class ParazettelDaemonServer:
                     payload = {
                         "ok": True,
                         "version": config.server_version,
+                        # Captured when this process started: after a pull the
+                        # daemon still runs (and reports) the old commit.
+                        **RUNTIME_INFO,
                         "mode": "daemon",
                         # Always true under SQLite WAL; kept for older clients.
                         "graph_writable": not repository.read_only,

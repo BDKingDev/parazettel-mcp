@@ -63,6 +63,18 @@ def test_daemon_health_reports_ready_state(daemon_server):
     assert health["pid"] > 0
 
 
+def test_daemon_health_reports_sdk_and_commit(daemon_server):
+    """Health names the MCP SDK and commit the daemon process started on."""
+    from parazettel_mcp.runtime_info import RUNTIME_INFO
+
+    health = DaemonRpcClient(daemon_server.base_url).health()
+
+    assert health["mcp_sdk"] == RUNTIME_INFO["mcp_sdk"]
+    assert health["mcp_sdk"]
+    assert health["commit"] == RUNTIME_INFO["commit"]
+    assert health["python"] == RUNTIME_INFO["python"]
+
+
 def test_rerank_rpc_round_trip(daemon_server):
     """The dedup reranker is reachable over RPC and returns the scores.
 
