@@ -311,13 +311,38 @@ class ZettelkastenMcpServer:
         runs without them. A daemon too old to answer falls back to this
         process's setting, which is what the tools used before.
         """
+        return self._semantic_state()[1]
+
+    def _semantic_state(self) -> Tuple[bool, Optional[str]]:
+        """(embeddings are off, why a semantic result can't be trusted or None)."""
         try:
-            return semantic_search_gap(self._vault_status())
+            status = self._vault_status()
+            off = not (status.get("embeddings") or {}).get("enabled")
+            return off, semantic_search_gap(status)
         except Exception as exc:
             logger.debug("Vault status unavailable for a semantic tool: %s", exc)
             if config.embedding_enabled:
-                return None
-            return "Semantic search is off: embeddings are disabled."
+                return False, None
+            return True, "Semantic search is off: embeddings are disabled."
+
+    def _similarity_caveat(self) -> Tuple[bool, Optional[str]]:
+        """What a note-to-note similarity result must say about itself.
+
+        pzk_find_similar_notes and pzk_find_tensions fall back to word, tag and
+        link overlap when the backend has no embeddings, and their results look
+        the same either way. Returns (the comparison was lexical, the sentence
+        to show or None when the result is fully semantic).
+        """
+        lexical, gap = self._semantic_state()
+        if lexical:
+            return True, (
+                f"{gap} Notes were compared by shared words, tags and links "
+                "only: a note on the same idea in different words is not "
+                "found, and the scores are not semantic similarities."
+            )
+        if gap:
+            return False, f"{gap} A note without a vector is not found by meaning."
+        return False, None
 
     def format_error_response(self, error: Exception) -> str:
         """Format an error response in a consistent way.
@@ -1927,6 +1952,10 @@ class ZettelkastenMcpServer:
             note_id: str, threshold: float = 0.3, limit: int = 5
         ) -> str:
             """Find notes similar to a given note.
+
+            Semantic when the server has embeddings; otherwise it compares
+            shared words, tags and links, and the result says so.
+
             Args:
                 note_id: ID of the reference note
                 threshold: Similarity threshold (0.0-1.0)
@@ -1939,11 +1968,19 @@ class ZettelkastenMcpServer:
                 )
                 # Limit results
                 similar_notes = similar_notes[:limit]
+                lexical, caveat = self._similarity_caveat()
                 if not similar_notes:
-                    return f"No similar notes found for {note_id} with threshold {threshold}."
+                    message = f"No similar notes found for {note_id} with threshold {threshold}."
+                    if caveat:
+                        message += (
+                            f" {caveat} So this does not mean nothing similar "
+                            "exists."
+                        )
+                    return message
 
                 # Format results
-                output = f"Found {len(similar_notes)} similar notes for {note_id}:\n\n"
+                output = f"{caveat}\n\n" if caveat else ""
+                output += f"Found {len(similar_notes)} similar notes for {note_id}:\n\n"
                 for i, (note, similarity) in enumerate(similar_notes, 1):
                     output += f"{i}. {note.title} (ID: {note.id})\n"
                     output += f"   Similarity: {similarity:.2f}\n"
@@ -1956,7 +1993,9 @@ class ZettelkastenMcpServer:
                     if len(note.content) > 100:
                         content_preview += "..."
                     output += f"   Preview: {content_preview}\n\n"
-                output += self._semantic_verdict(similar_notes[0][1]) + "\n"
+                # The verdict's thresholds are calibrated for cosine scores.
+                if not lexical:
+                    output += self._semantic_verdict(similar_notes[0][1]) + "\n"
                 return output
             except Exception as e:
                 return self.format_error_response(e)
@@ -3640,6 +3679,8 @@ class ZettelkastenMcpServer:
             - tension/conflict   -> link contradicts or refines, and consider
               reconciling the two notes' text
             Run after creating or substantially updating a note.
+            Without embeddings on the server the neighbors come from shared
+            words, tags and links, and the result says so.
 
             Args:
                 note_id: ID or title of the note to check
@@ -3671,14 +3712,22 @@ class ZettelkastenMcpServer:
                     for other, score in similar
                     if other.id != note.id and other.id not in linked_ids
                 ][:limit]
+                _lexical, caveat = self._similarity_caveat()
                 if not candidates:
+                    if caveat:
+                        return (
+                            f"No unlinked same-topic notes found for "
+                            f"'{note.title}'. {caveat} So this does not mean "
+                            "nothing similar exists."
+                        )
                     return (
                         f"No unlinked same-topic notes found for '{note.title}'. "
                         "Its semantic neighborhood is either empty or already "
                         "linked."
                     )
 
-                out = (
+                out = f"{caveat}\n\n" if caveat else ""
+                out += (
                     f"Unlinked same-topic notes for '{note.title}' "
                     f"(ID: {note.id}) — judge each: same claim (fold), "
                     "compatible (link related/supports/extends), or tension "

@@ -1246,6 +1246,8 @@ Maps the knowledge-link neighborhood around a note, grouped by hop distance (inc
 
 Returns same-topic notes **not yet linked** to the given note, framed for a fold / link / contradict judgment. Run after creating or substantially updating a note: similarity finds same-topic, so a duplicate and a counter-claim look alike — you judge each and act (`pzk_update_note` to fold, `pzk_create_link` with the judged relation, or leave it).
 
+When the server has no embeddings, `pzk_find_tensions` and `pzk_find_similar_notes` compare shared words, tags and links instead. Their output then starts with `Semantic search is off: embeddings are disabled on the server. Notes were compared by shared words, tags and links only...`, `pzk_find_similar_notes` leaves out its `Verdict:` line (its thresholds are for semantic scores), and an empty result adds that it does not mean nothing similar exists. When embeddings are on but most notes have no vector, the output starts with `Semantic search covers only N of M notes...`.
+
 ### `pzk_ingest_batch`
 
 **Call:**
