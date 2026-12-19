@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **`pzk_delete_note` clears a note whose file was removed outside Parazettel.** Such a note kept its index entry and its incoming references until the next startup rebuild, and the tool answered "not found". It now removes the entry, scrubs the references the usual way and starts its reply with `Note file was already gone:`. An id with neither a file nor an index entry is still `Note not found`.
+- **Area refusal wording.** When notes are still filed under an area that has neither a file nor an index entry, the refusal says the area no longer exists instead of naming it as if it did.
+- **`pzk_note_signals` tells a file that can't be read from one that doesn't parse**, in its header and its `Last verified` line.
 - **The `migration` extra is removed.** It only installed SQLAlchemy for the SQLAlchemy → Kuzu migration script, which was deleted in 69d364a (its models went in e77c847), so nothing has imported SQLAlchemy since. `pip install parazettel-mcp[migration]` now warns about the unknown extra and installs the package without it; `uv sync --extra migration` is an error. The stale `setup.py` no longer lists SQLAlchemy either.
 
 ## v0.6.1 (Current Release)
